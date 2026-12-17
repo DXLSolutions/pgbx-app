@@ -75,8 +75,8 @@ Today's gold and silver prices, whole 999.0 bars from 10 mg, and your final rate
 > PGBX lets customers in Pakistan buy whole 999.0 gold and silver bars held by PGBX, collect them at PGBX dealers and
 > sell them back. It is operated by **[PGBX legal entity]**, licensed by **[regulator and licence number]**.
 >
-> Login uses an SMS code to a Pakistani mobile number. For review, use mobile number **[review number]** and code
-> **[review code]** (no SMS is sent to this number). The account is already identity-verified.
+> Log in with email **[review email]** and password **[review password]** (or any Google account, which starts a new,
+> unverified account). The review account is already identity-verified. After logging in, choose any 4-digit PIN.
 >
 > Prices in the app are indicative: before a purchase or sale the customer asks for the final rate in a chat, and a
 > PGBX support agent confirms it (during review we will answer within **[time]**, **[hours, PKT]**). Payments go through
@@ -85,8 +85,8 @@ Today's gold and silver prices, whole 999.0 bars from 10 mg, and your final rate
 > No account data is stored on the phone; the PIN is checked by the server. On Android, screenshots are blocked on purpose
 > (FLAG_SECURE) to protect financial data.
 
-Turn the review login on with `REVIEW_LOGIN=<number>:<code>:<last day, YYYY-MM-DD>` in the production settings for the review, approve that
-account's identity in Admin › Identity checks beforehand, and remove the setting once the app is approved.
+Create the review account in the live app with an email PGBX controls, confirm the email, and approve its identity in
+Admin › Identity checks before submitting. Type the password only into the store's own form.
 
 ## Google Play: other declarations
 
@@ -102,6 +102,6 @@ account's identity in Admin › Identity checks beforehand, and remove the setti
 
 * **Encryption** (export compliance): the app uses only standard HTTPS and the operating system's encryption, so it
   qualifies for the exemption. `ITSAppUsesNonExemptEncryption = NO` is already set in Info.plist, so App Store Connect won't ask.
-* **Sign in with Apple**: not required (the app uses mobile-number login only, no third-party social login).
+* **Sign in with Apple**: not required while the iPhone app offers email login only (Google login is in the Android and web versions).
 * **Account deletion**: available in the app (Account › Close account), as Apple requires.
 * **Financial app**: Apple may ask for proof that PGBX is licensed to offer the service in Pakistan; have it ready.

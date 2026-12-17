@@ -11,7 +11,7 @@ const LIVE = BUILD === 'production';
 // Fonts: Apple system families (SF Pro, SF Compact, SF Mono, New York) via CSS; nothing is downloaded.
 // Requirement IDs (FR-*, NFR-*, CMP-*) live in code comments only; customers never see them.
 const TERMS_VERSION = '1.0';                // the terms and privacy policy customers accept (app.config.json termsVersion)
-const APP_VERSION = LIVE ? '1.0.3' : '0.9 (prototype)';
+const APP_VERSION = LIVE ? '1.1.0' : '0.9 (prototype)';
 
 /* ============================================================
    Constants (SRS references in comments)
@@ -90,41 +90,23 @@ const PIN_COOLDOWN_AT = 3;                 // FR-A4: wrong PINs before a 30 s pa
 const PIN_MAX_FAILS = 5;                   // FR-A4: wrong PINs before the session ends and OTP login is required (sample)
 // Pakistani mobile numbers: Jazz 300–309 and 320–329, Zong 310–319, Ufone 330–339, Telenor 340–349, SCOM 355
 const PK_MOBILE = /^3(?:[0-4]\d|55)\d{7}$/;
-// FR-A1 one-time codes go through the server (/api/otp); the provider keys never reach the app (Rule 6).
 // Fetch with a time limit so a slow connection ends in a clear message instead of an endless spinner.
 async function fetchT(url, opts = {}, ms = 12000) {
   const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), ms);
   try { return await fetch(url, { ...opts, signal: ctl.signal }); } finally { clearTimeout(t); }
 }
-// Production: login codes and number changes go through the PGBX API, which also creates the session.
-async function liveOtp(body, purpose) {
-  try {
-    if (!body) {
-      const c = await Live.config(); applyLimits(c.limits);
-      return { configured: !!c.live && c.otp.mode !== 'off', channels: c.otp.channels, live: !!c.live };
-    }
-    if (purpose === 'phone') {
-      if (body.action === 'send') await Live.phoneStart(body.phone); else await Live.phoneVerify(body.phone, body.code);
-      return { ok: true, approved: true };
-    }
-    if (body.action === 'send') { const d = await Live.sendCode(body.phone, body.channel); return { ok: true, channel: d.channel }; }
-    await Live.verifyCode(body.phone, body.code, TERMS_VERSION);
-    return { ok: true, approved: true };
-  } catch (e) {
-    return e.code === 'NETWORK' ? { ok: false, error: 'unreachable', message: e.message } : { ok: false, message: e.message };
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const passwordProblem = p => (p.length < 8 ? 'Use at least 8 characters.' : !/[A-Za-z]/.test(p) || !/\d/.test(p) ? 'Use at least one letter and one number.' : '');
+// FR-A1 login: email and password, or Google. Production goes through live.js (Firebase checks the login, the PGBX API
+// opens the session); the demo accepts anything and sends nothing. Answers { email }, { verify: true } or { error }.
+const DEMO_EMAIL = 'ahmed.khan@example.com';
+async function authCall(kind, ...args) {
+  if (!LIVE) {
+    await new Promise(r => setTimeout(r, 650));
+    return kind === 'signUp' ? { verify: true, sent: true } : kind === 'signIn' || kind === 'confirmed' ? { email: args[0] } : kind === 'googleLogin' ? { email: DEMO_EMAIL } : {};
   }
-}
-async function otpCall(body, purpose = 'login') {
-  if (LIVE) return liveOtp(body, purpose);
-  for (const b of API_BASES) {
-    try {
-      const r = await fetchT(`${b}/api/otp`, body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : { cache: 'no-store' }, 15000);
-      if (r.status === 404 || r.status === 405 || r.status === 501) continue;
-      const d = await r.json().catch(() => null);
-      if (d) return d;
-    } catch (e) { if (e.name === 'AbortError') break; }   // timed out: say so now rather than wait on the next address
-  }
-  return { ok: false, error: 'unreachable' };
+  try { return await Live[kind](...args); }
+  catch (e) { return { error: e.code || 'ERROR', message: e.message }; }
 }
 
 // Fallback seed: Pakistan Sarafa 24K rate, 1 Oct 2026 (per tola)
@@ -480,70 +462,92 @@ function Splash({ onDone, rates, quick }) {
 }
 
 /* ============================================================
-   Login: mobile number + one-time code (FR-A1)
+   Login: email and password, or Google (FR-A1)
    ============================================================ */
-function Login({ S, note, intent, hasPin, onDone, onBrowse, onPin, onRetry }) {
-  const [step, setStep] = useState('phone');
+const GoogleG = () => html`<svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.5 0 6.6 1.2 9.1 3.6l6.8-6.8C35.8 2.4 30.3 0 24 0 14.6 0 6.5 5.4 2.6 13.2l7.9 6.1C12.4 13.7 17.7 9.5 24 9.5z"/><path fill="#4285F4" d="M47 24.6c0-1.6-.2-3.1-.4-4.6H24v9h12.9c-.6 3-2.3 5.5-4.8 7.2l7.7 6C44.3 38 47 31.9 47 24.6z"/><path fill="#FBBC05" d="M10.5 28.7c-.5-1.5-.8-3-.8-4.7s.3-3.2.8-4.7l-7.9-6.1C.9 16.5 0 20.1 0 24s.9 7.5 2.6 10.8l7.9-6.1z"/><path fill="#34A853" d="M24 48c6.5 0 11.9-2.1 15.9-5.8l-7.7-6c-2.2 1.4-4.9 2.3-8.2 2.3-6.3 0-11.6-4.2-13.5-9.9l-7.9 6.1C6.5 42.6 14.6 48 24 48z"/></svg>`;
+function Login({ S, note, intent, hasPin, reauth, onDone, onBrowse, onPin, onRetry }) {
+  const [step, setStep] = useState(S.loginEmail || reauth ? 'login' : 'signup');      // login | signup | verify | reset | resetsent
   const [dir, setDir] = useState('in');
-  const [phone, setPhone] = useState(S.phone || '');
-  const [otp, setOtp] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [ok, setOk] = useState(false);
+  const [email, setEmail] = useState(S.loginEmail || '');
+  const [pw, setPw] = useState('');
+  const [show, setShow] = useState(false);
+  const [busy, setBusy] = useState('');             // which action is running
   const [out, setOut] = useState(false);
   const [sentAt, setSentAt] = useState(0);
-  const [channel, setChannel] = useState('sms');
-  const [sentVia, setSentVia] = useState('sms');
   const [err, setErr] = useState('');
-  const [shake, setShake] = useState(0);
-  const phoneRef = useRef(null), otpRef = useRef(null);
-  const timers = useRef([]); useEffect(() => () => timers.current.forEach(clearTimeout), []);   // nothing fires after the screen closes
-  const cfg = S.otpCfg;
-  const demo = !LIVE && cfg.checked && !cfg.unreachable && cfg.configured === false;
+  const [tried, setTried] = useState(false);        // field errors show once the customer tries to continue
+  const timers = useRef([]), live = useRef(true);
+  useEffect(() => () => { live.current = false; timers.current.forEach(clearTimeout); }, []);   // nothing fires after the screen closes
+  const cfg = S.authCfg;
   const down = cfg.checked && cfg.unreachable;
-  const channels = demo ? ['sms', 'whatsapp'] : cfg.channels;
-  const valid = PK_MOBILE.test(phone);
-  const shown = p => (p.length > 3 ? p.slice(0, 3) + ' ' + p.slice(3) : p);
-  useEffect(() => { if (innerWidth > 500) { const t = setTimeout(() => phoneRef.current && phoneRef.current.focus({ preventScroll: true }), 1500); return () => clearTimeout(t); } }, []);
-  useEffect(() => { if (!channels.includes(channel)) setChannel('sms'); }, [channels.join()]);
-  const toOtp = via => { setBusy(false); setSentVia(via); setDir('in'); setStep('otp'); setOtp(''); setSentAt(Date.now()); setTimeout(() => otpRef.current && otpRef.current.focus({ preventScroll: true }), 400); };
-  // FR-A1: a real code goes out by SMS or WhatsApp through /api/otp (Twilio Verify). Demo mode only when no provider is connected.
-  const send = async via => {
-    via = via || channel;
-    if (!valid || busy || !cfg.checked || down) return;
-    setBusy(true); setErr('');
-    if (demo) { setTimeout(() => toOtp(via), 750); return; }
-    const d = await otpCall({ action: 'send', phone, channel: via });
-    if (d.ok) { toOtp(d.channel || via); return; }
-    setBusy(false);
-    setErr(d.error === 'wait' ? `Please wait ${d.retryIn}s before requesting another code.` : d.error === 'unreachable' ? 'Can’t reach the login service. Check your connection and try again.' : d.message || 'Could not send the code. Check your connection and try again.');
+  const ready = cfg.checked && !down;
+  const signup = step === 'signup';
+  const addr = email.trim().toLowerCase();
+  const emailBad = !EMAIL_RE.test(addr) ? 'Enter a valid email address, for example name@example.com.' : '';
+  const pwBad = signup ? passwordProblem(pw) : !pw ? 'Enter your password.' : '';
+  const go = (s, d = 'in') => { setDir(d); setStep(s); setErr(''); setTried(false); };
+  // Answers what the call answered, or null when it failed (the message is on screen) or the customer is now logged in
+  const run = async (name, kind, ...args) => {
+    if (busy || !ready) return null;
+    setBusy(name); setErr('');
+    const d = await authCall(kind, ...args);
+    if (!live.current) return null;
+    if (d.email) {                                  // logged in: stays busy while the screen closes
+      timers.current.push(setTimeout(() => { setOut(true); timers.current.push(setTimeout(() => onDone(d.email), 300)); }, 200));
+      return null;
+    }
+    setBusy('');
+    if (d.error) { if (d.error !== 'CANCELLED') setErr(d.message || 'Something went wrong. Please try again.'); return null; }
+    return d;
   };
+  const submit = async () => {
+    setTried(true);
+    if (emailBad || pwBad) return;
+    const d = signup ? await run('form', 'signUp', addr, pw) : await run('form', 'signIn', addr, pw, TERMS_VERSION);
+    if (!d || !d.verify) return;
+    setSentAt(d.sent ? Date.now() : 0);
+    go('verify');
+    if (!d.sent) setErr('We couldn’t send the email just now. Wait a minute, then tap “Send the link again”.');
+  };
+  // No account opens before the link in the email was opened. The app notices by itself (also when the customer comes back
+  // from their email app); the button is there for when it doesn't.
+  const confirmed = async () => { const d = await run('form', 'confirmed', addr, pw, TERMS_VERSION); if (d && d.verify) setErr('Your email isn’t confirmed yet. Open the link in the email, then try again.'); };
+  const latest = useRef(); latest.current = { confirmed, busy };
   useEffect(() => {
-    if (otp.length !== 6 || ok) return;
-    let alive = true;
-    setBusy(true); setErr('');
-    const finish = () => { setBusy(false); setOk(true); timers.current.push(setTimeout(() => { setOut(true); timers.current.push(setTimeout(() => onDone(phone), 620)); }, 700)); };
-    if (demo) { const t = setTimeout(finish, 650); return () => clearTimeout(t); }
-    otpCall({ action: 'check', phone, code: otp }).then(d => {
-      if (!alive) return;
-      if (d.ok && d.approved) { finish(); return; }
-      setBusy(false); setOtp(''); setShake(x => x + 1);
-      setErr(d.error === 'unreachable' ? 'Can’t reach the login service. Check your connection and try again.' : d.message || 'That code is incorrect. Check the message and try again.');
-      setTimeout(() => otpRef.current && otpRef.current.focus({ preventScroll: true }), 50);
-    });
-    return () => { alive = false; };
-  }, [otp]);
-  const resendIn = Math.max(0, 30 - Math.floor((S.now - sentAt) / 1000));
+    if (!LIVE || step !== 'verify' || cfg.test) return;
+    let on = true, asking = false;
+    const ask = async () => {
+      if (!on || asking || document.hidden || latest.current.busy) return;
+      asking = true;
+      const opened = await Live.linkOpened();
+      asking = false;
+      if (on && opened && !latest.current.busy) { on = false; latest.current.confirmed(); }   // once: after that the button is there
+    };
+    const t = setInterval(ask, 5000);
+    document.addEventListener('visibilitychange', ask); addEventListener('pgbx-resume', ask);
+    return () => { on = false; clearInterval(t); document.removeEventListener('visibilitychange', ask); removeEventListener('pgbx-resume', ask); };
+  }, [step, cfg.test]);
+  const resend = async () => { if (await run('resend', 'resendVerification')) setSentAt(Date.now()); };
+  const reset = async () => { setTried(true); if (!emailBad && await run('form', 'resetPassword', addr)) go('resetsent'); };
+  const resendIn = Math.max(0, 60 - Math.floor((S.now - sentAt) / 1000));
   const g = rateOf(S.rates, 'gold'), s = rateOf(S.rates, 'silver');
   const connecting = S.rates.mode === 'connecting';
-  const viaName = v => (v === 'whatsapp' ? 'WhatsApp' : 'SMS');
-  const badNum = phone.length === 10 && !valid;
+  const form = fn => e => { e.preventDefault(); fn(); };
+  // Plain functions (not components) so the inputs keep their focus across the app's 1 s re-renders
+  const mainBtn = (label, doing) => html`<button type="submit" class="btn btn-primary" style="margin-top:16px" disabled=${!ready || !!busy}>
+    ${busy === 'form' ? html`<span class="spin"></span> ${doing}` : !cfg.checked ? html`<span class="spin"></span> Connecting` : label}</button>`;
+  const emailField = () => html`<label class="field"><span class="lbl">Email</span>
+    <input class=${'inp' + (tried && emailBad ? ' bad' : '')} type="email" inputmode="email" autocomplete="username" autocapitalize="none" spellcheck=${false} maxlength="200" placeholder="name@example.com"
+      aria-invalid=${tried && !!emailBad} value=${email} disabled=${!!busy} onInput=${e => { setEmail(e.target.value); setErr(''); }} />
+    ${tried && emailBad && html`<div class="hint err" role="alert">${emailBad}</div>`}</label>`;
+  const errLine = () => err && html`<div class="hint err" role="alert">${err}</div>`;
+  const demoLine = text => (!LIVE || cfg.test) && html`<p class="demo-line"><${Icon} n="info" c="sm"/><span>${LIVE ? 'Test mode' : 'Demo mode'}: ${text}</span></p>`;
   return html`<div class=${'login' + (out ? ' out' : '')}>
     <span class="amb-wrap" aria-hidden="true"><span class="amb a"></span><span class="amb b"></span></span>
     <div class="login-top on-dark">
-      <${Logo} size=${104} orbit=${true} />
+      <${Logo} size=${72} orbit=${true} />
       <h1>Pakistan Gold Bullion Exchange</h1>
       ${SHARIAH_APPROVED && html`<div class="brand-badge"><${Shariah}/></div>`}
-      <p>Buy 999.0 gold and silver, held for you by PGBX. Collect it at any of ${DEALERS_TEXT}.</p>
       <div class="ticker" aria-label="Current buy rates">
         ${[['gold', g], ['silver', s]].map(([m, r]) => html`<div class="tick">
           <span><span class=${dotClass(S.rates, S.stale)}></span>${metalName(m)} · per tola</span>
@@ -555,47 +559,47 @@ function Login({ S, note, intent, hasPin, onDone, onBrowse, onPin, onRetry }) {
       ${note && html`<div class="notice warning" style="margin:0 0 16px;width:100%" role="alert"><${Icon} n="shield" c="sm"/><span>${note}</span></div>`}
       ${!note && intent && html`<div class="notice" style="margin:0 0 16px;width:100%" role="status"><${Icon} n="info" c="sm"/><span>${intent}</span></div>`}
       ${down && html`<div class="notice danger" style="margin:0 0 16px;width:100%" role="alert"><${Icon} n="alert" c="sm"/><span class="grow">${cfg.notReady ? 'Login isn’t available yet: PGBX is finishing setting up. Please try again later.' : 'Can’t reach the login service. Check your connection and try again.'}</span><button class="linkbtn sm act" onClick=${onRetry}>Retry</button></div>`}
-      ${step === 'phone' ? html`<div class=${dir === 'in' ? 'step-in' : 'step-back'} key="phone">
-        <h2>Log in or sign up</h2>
-        <p class="sub">Enter your Pakistani mobile number and we’ll send you a one-time code.</p>
-        <label class="field">
-          <span class="lbl">Mobile number</span>
-          <span class=${'phone' + (badNum ? ' bad' : '')}>
-            <span class="cc">+92</span>
-            <input ref=${phoneRef} type="tel" inputmode="numeric" autocomplete="tel-national" placeholder="300 1234567" aria-invalid=${badNum} aria-describedby="phone-hint"
-              value=${shown(phone)} onInput=${e => { let v = e.target.value.replace(/\D/g, ''); if (v.startsWith('92')) v = v.slice(2); if (v.startsWith('0')) v = v.slice(1); setPhone(v.slice(0, 10)); setErr(''); }}
-              onKeyDown=${e => { if (e.key === 'Enter') send(); }} />
-            ${valid && html`<span class="ok" aria-hidden="true"><${Icon} n="check"/></span>`}
-          </span>
-        </label>
-        <div id="phone-hint">${badNum ? html`<div class="hint err">This isn’t a Pakistani mobile number. Numbers start with 30–34 or 355.</div>`
-          : phone && phone[0] !== '3' ? html`<div class="hint err">Mobile numbers start with 3, for example 300 1234567.</div>` : ''}</div>
-        <div class="field">
-          <span class="lbl">Send the code by</span>
-          <${Seg} label="Send the code by" items=${[['sms', 'SMS'], ['whatsapp', channels.includes('whatsapp') ? 'WhatsApp' : html`WhatsApp <span class="soon">· soon</span>`]]} value=${channel}
-            onChange=${v => { if (channels.includes(v)) { setChannel(v); setErr(''); } else setErr('WhatsApp codes aren’t available yet. Use SMS for now.'); }} />
-        </div>
-        ${err && html`<div class="hint err" role="alert">${err}</div>`}
-        <button class="btn btn-primary" style="margin-top:20px" disabled=${!valid || !cfg.checked || down || busy} onClick=${() => send()}>
-          ${busy ? html`<span class="spin"></span> Sending code` : !cfg.checked ? html`<span class="spin"></span> Connecting` : `Send code`}</button>
-        ${demo && html`<p class="demo-line"><${Icon} n="info" c="sm"/><span>Demo mode: SMS isn’t connected yet, so no message is sent and any 6 digits will work.</span></p>`}
-        <p class="tiny muted consent">By continuing you agree to PGBX’s <a href=${LEGAL + '/legal/terms'} target="_blank" rel="noopener">Terms of use</a> and <a href=${LEGAL + '/legal/privacy'} target="_blank" rel="noopener">Privacy policy</a>.</p>
-      </div>` : html`<div class="step-in" key="otp">
-        <h2>${ok ? 'Verified' : 'Enter the code'}</h2>
-        <p class="sub">${demo ? 'Demo mode: no message was sent to' : `We sent a 6-digit code by ${viaName(sentVia)} to`} +92 ${shown(phone)}.${' '}
-          <button class="linkbtn sm change-num" disabled=${busy || ok} onClick=${() => { setDir('back'); setStep('phone'); setErr(''); setOtp(''); }}>Change number</button></p>
-        <div class=${'otp' + (ok ? ' ok' : '') + (shake ? ' err' : '')} key=${'o' + shake} onClick=${() => otpRef.current && otpRef.current.focus()}>
-          ${[0, 1, 2, 3, 4, 5].map(i => html`<div class=${'ob' + (i === otp.length && !ok && !busy ? ' cur' : '')} aria-hidden="true">${otp[i] || ''}</div>`)}
-          <input ref=${otpRef} type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" aria-label="6-digit code" value=${otp} disabled=${ok || busy}
-            onInput=${e => setOtp(e.target.value.replace(/\D/g, '').slice(0, 6))} />
-        </div>
-        ${err && html`<div class="hint err" role="alert">${err}</div>`}
+      <div class=${dir === 'in' ? 'step-in' : 'step-back'} key=${step}>
+      ${step === 'login' || signup ? html`
+        <h2>${signup ? 'Create your account' : 'Log in'}</h2>
+        ${cfg.google && html`<button class="btn btn-secondary google" disabled=${!ready || !!busy} onClick=${() => run('google', 'googleLogin', TERMS_VERSION).then(d => { if (d && d.verify) setErr('Google hasn’t confirmed this email address. Use your email and a password instead.'); })}>
+            ${busy === 'google' ? html`<span class="spin dark"></span>` : html`<${GoogleG}/>`} Continue with Google</button>
+          <div class="or"><span>or</span></div>`}
+        <form novalidate onSubmit=${form(submit)}>
+          ${emailField()}
+          <label class="field"><span class="lbl">Password</span>
+            <span class="pw"><input class=${'inp' + (tried && pwBad ? ' bad' : '')} type=${show ? 'text' : 'password'} autocomplete=${signup ? 'new-password' : 'current-password'} autocapitalize="none" spellcheck=${false} maxlength="128"
+                aria-invalid=${tried && !!pwBad} value=${pw} disabled=${!!busy} onInput=${e => { setPw(e.target.value); setErr(''); }} />
+              <button type="button" class="linkbtn sm" aria-label=${show ? 'Hide password' : 'Show password'} onClick=${e => { e.preventDefault(); setShow(!show); }}>${show ? 'Hide' : 'Show'}</button></span>
+            ${tried && pwBad ? html`<div class="hint err" role="alert">${pwBad}</div>` : signup && html`<div class="hint">At least 8 characters, with a letter and a number</div>`}</label>
+          ${errLine()}
+          ${mainBtn(signup ? 'Create account' : 'Log in', signup ? 'Creating account' : 'Logging in')}
+        </form>
+        ${demoLine(signup ? 'no email is sent.' : 'any email and password will work.')}
         <div class="between" style="margin-top:8px">
-          <span class="small muted" role="status">${busy ? 'Checking the code…' : ok ? 'Logging you in…' : demo ? 'Any 6 digits will work' : 'The code expires in 10 minutes'}</span>
-          <button class="linkbtn sm" disabled=${resendIn > 0 || busy} onClick=${() => send(sentVia)}>${resendIn > 0 ? `Resend in ${resendIn}s` : 'Resend code'}</button>
+          <button class="linkbtn sm" disabled=${!!busy} onClick=${() => go(signup ? 'login' : 'signup', signup ? 'back' : 'in')}>${signup ? 'I already have an account' : 'Create an account'}</button>
+          ${!signup && html`<button class="linkbtn sm" disabled=${!!busy} onClick=${() => go('reset')}>Forgot password?</button>`}
         </div>
-        ${resendIn === 0 && channels.length > 1 && html`<button class="linkbtn sm" disabled=${busy} onClick=${() => { const v = sentVia === 'sms' ? 'whatsapp' : 'sms'; setChannel(v); send(v); }}>Send by ${viaName(sentVia === 'sms' ? 'whatsapp' : 'sms')} instead</button>`}
-      </div>`}
+        <p class="tiny muted consent">By continuing you agree to PGBX’s <a href=${LEGAL + '/legal/terms'} target="_blank" rel="noopener">Terms of use</a> and <a href=${LEGAL + '/legal/privacy'} target="_blank" rel="noopener">Privacy policy</a>.</p>`
+      : step === 'verify' ? html`
+        <h2>Confirm your email</h2>
+        <p class="sub">${sentAt ? 'Open the link we sent to' : 'Open the link in the email we send to'} <b>${addr}</b>, then come back here. You can log in only after that. If you can’t see the email, check your spam folder.</p>
+        <form onSubmit=${form(confirmed)}>${errLine()}${mainBtn('I’ve confirmed my email', 'Checking')}</form>
+        ${demoLine('no email was sent. Just continue.')}
+        <div class="between" style="margin-top:8px">
+          <button class="linkbtn sm" disabled=${!!busy} onClick=${() => { setPw(''); go('signup', 'back'); }}>Use another email</button>
+          <button class="linkbtn sm" disabled=${resendIn > 0 || !!busy} onClick=${resend}>${busy === 'resend' ? 'Sending…' : resendIn > 0 ? `Send again in ${resendIn}s` : 'Send the link again'}</button>
+        </div>`
+      : step === 'reset' ? html`
+        <h2>Reset your password</h2>
+        <p class="sub">Enter your email and we’ll send you a link to choose a new password.</p>
+        <form novalidate onSubmit=${form(reset)}>${emailField()}${errLine()}${mainBtn('Send link', 'Sending')}</form>
+        <button class="linkbtn sm" style="margin-top:8px" disabled=${!!busy} onClick=${() => go('login', 'back')}>Back to log in</button>` : html`
+        <h2>Check your email</h2>
+        <p class="sub">If there’s an account for <b>${addr}</b>, we’ve sent a link to choose a new password. If you can’t see it, check your spam folder.</p>
+        ${demoLine('no email was sent.')}
+        <button class="btn btn-primary" style="margin-top:16px" onClick=${() => { setPw(''); go('login', 'back'); }}>Back to log in</button>`}
+      </div>
       <div class="login-links">
         <button class="linkbtn" onClick=${onBrowse}>Browse rates as a guest</button>
         ${hasPin && html`<button class="linkbtn sm" style="color:var(--text-2);font-weight:500" onClick=${onPin}>Already set up on this phone? Unlock with PIN</button>`}
@@ -669,7 +673,7 @@ function LockScreen({ pin, fails, lockUntil, now, biometric, note, onUnlock, onF
     <${PinPad} ok=${ok} err=${fails} onComplete=${check} showFace=${canFace} onFace=${face} disabled=${locked} faceLabel=${bioName()} />
     <div class="lock-links">
       <button class="linkbtn" onClick=${onForgot}>Forgot PIN?</button>
-      <div style="display:flex;gap:16px"><button class="linkbtn dim" onClick=${onBrowse}>Browse as guest</button><button class="linkbtn dim" onClick=${onLogin}>Use another number</button></div>
+      <div style="display:flex;gap:16px"><button class="linkbtn dim" onClick=${onBrowse}>Browse as guest</button><button class="linkbtn dim" onClick=${onLogin}>Use another account</button></div>
     </div>
     ${scan && html`<div class="scan" role="status" aria-label="Checking Face ID"><div class="scan-box"><${Icon} n="face"/></div></div>`}
   </div>`;
@@ -705,7 +709,7 @@ function CreatePin({ reset, onDone }) {
   return html`<div class="lock">
     <${Coin} size=${56} />
     <h2 key=${step}>${step === 0 ? (reset ? 'Choose a new PIN' : 'Create your PIN') : 'Enter the PIN again'}</h2>
-    <div class=${'note' + (msg ? ' warn' : '')} role="status">${msg || (step === 0 ? 'You’ll use this 4-digit PIN to unlock PGBX on this phone, instead of a code each time.' : 'To make sure it’s right.')}</div>
+    <div class=${'note' + (msg ? ' warn' : '')} role="status">${msg || (step === 0 ? 'You’ll use this 4-digit PIN to unlock PGBX on this phone, instead of your password each time.' : 'To make sure it’s right.')}</div>
     <${PinPad} key=${step} ok=${ok} err=${err} onComplete=${done} showFace=${false} />
   </div>`;
 }
@@ -1752,28 +1756,14 @@ function KycScreen({ S, A, next }) {
 }
 
 function ProfileScreen({ S, A }) {
-  const [f, setF] = useState({ ...S.profile });
-  const [ph, setPh] = useState({ open: false, num: '', sent: false, code: '', busy: false, err: '' });
-  const demo = !LIVE && S.otpCfg.checked && !S.otpCfg.unreachable && S.otpCfg.configured === false;
-  const phSend = async () => {
-    setPh(p => ({ ...p, busy: true, err: '' }));
-    const d = demo ? { ok: true } : await otpCall({ action: 'send', phone: ph.num, channel: 'sms' }, 'phone');
-    setPh(p => ({ ...p, busy: false, sent: !!d.ok, err: d.ok ? '' : d.error === 'wait' ? `Please wait ${d.retryIn} seconds before trying again.` : d.error === 'unreachable' ? 'Can’t reach the login service. Check your connection and try again.' : d.message || 'We couldn’t send the code. Try again.' }));
-  };
-  const phCheck = async () => {
-    setPh(p => ({ ...p, busy: true, err: '' }));
-    const d = demo ? { ok: true, approved: true } : await otpCall({ action: 'check', phone: ph.num, code: ph.code }, 'phone');
-    if (d.ok && d.approved) { A.changePhone(ph.num); setPh({ open: false, num: '', sent: false, code: '', busy: false, err: '' }); return; }
-    setPh(p => ({ ...p, busy: false, code: '', err: d.message || 'That code is incorrect. Check the SMS and try again.' }));
-  };
+  const [f, setF] = useState({ ...S.profile, phone: S.phone || '' });
   const idChanged = ['name', 'cnic', 'dob'].some(k => (f[k] || '') !== (S.profile[k] || ''));
-  const dirty = idChanged || ['email', 'address'].some(k => (f[k] || '') !== (S.profile[k] || ''));
-  const emailBad = f.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(f.email);
+  const dirty = idChanged || (f.address || '') !== (S.profile.address || '') || f.phone !== (S.phone || '');
+  const phoneBad = !!f.phone && !PK_MOBILE.test(f.phone);
   const nameBad = f.name.trim().length < 3;
   const cnicBad = !!f.cnic && f.cnic.replace(/\D/g, '').length !== 13;
   const age = f.dob ? (Date.now() - Date.parse(f.dob)) / (365.25 * 86400e3) : null;
   const dobBad = !!f.dob && !(age >= 18 && age < 120);
-  const numOk = PK_MOBILE.test(ph.num);
   // Leaving with unsaved edits asks first, whichever way the customer leaves (back, tab bar or the phone's back gesture)
   useEffect(() => {
     A.guard(dirty ? cont => A.confirm({ title: 'Discard your changes?', body: 'Your edits to personal details haven’t been saved.', confirm: 'Discard changes', cancel: 'Keep editing', danger: true, onConfirm: cont }) : null);
@@ -1795,23 +1785,14 @@ function ProfileScreen({ S, A }) {
       <section class="sec">
         <div class="sec-h"><h3>Contact</h3></div>
         <div class="card">
-          <div class="between"><div><span class="small muted">Mobile number</span><b style="display:block;margin-top:2px">+92 ${S.phone ? S.phone.slice(0, 3) + ' ' + S.phone.slice(3) : '3•• ••• 4521'}</b></div>
-            <button class="btn btn-secondary btn-sm" onClick=${() => setPh({ open: !ph.open, num: '', sent: false, code: '', busy: false, err: '' })}>${ph.open ? 'Cancel' : 'Change'}</button></div>
-          ${ph.open && html`<div class="step-in" style="margin-top:16px;padding-top:16px;border-top:1px solid var(--border)">
-            <label class="field" style="margin-top:0"><span class="lbl">New mobile number</span>
-              <span class=${'phone' + (ph.num.length === 10 && !numOk ? ' bad' : '')}><span class="cc">+92</span><input inputmode="numeric" autocomplete="tel-national" placeholder="300 1234567" value=${ph.num} onInput=${e => setPh({ ...ph, num: e.target.value.replace(/\D/g, '').replace(/^92/, '').replace(/^0/, '').slice(0, 10), sent: false, err: '' })} /></span></label>
-            ${ph.num.length === 10 && !numOk && html`<div class="hint err">Enter a valid Pakistani mobile number, for example 300 1234567.</div>`}
-            ${!ph.sent ? html`<button class="btn btn-primary" style="margin-top:12px" disabled=${!numOk || ph.busy} onClick=${phSend}>${ph.busy ? html`<span class="spin"></span> Sending code` : 'Send code by SMS'}</button>`
-              : html`<label class="field"><span class="lbl">6-digit code</span><input class="inp" inputmode="numeric" autocomplete="one-time-code" placeholder=${demo ? 'Demo: any 6 digits' : 'From the SMS'} value=${ph.code} onInput=${e => setPh({ ...ph, code: e.target.value.replace(/\D/g, '').slice(0, 6), err: '' })} /></label>
-                <button class="btn btn-primary" style="margin-top:12px" disabled=${ph.code.length !== 6 || ph.busy} onClick=${phCheck}>${ph.busy ? html`<span class="spin"></span> Checking` : 'Verify and update number'}</button>`}
-            ${ph.err && html`<div class="hint err" role="alert">${ph.err}</div>`}
-          </div>`}
-          <label class="field"><span class="lbl">Email (optional)</span><input class=${'inp' + (emailBad ? ' bad' : '')} type="email" autocomplete="email" placeholder="name@example.com" value=${f.email || ''} onInput=${e => setF({ ...f, email: e.target.value })} />
-            ${emailBad && html`<div class="hint err">Enter a valid email address, for example name@example.com.</div>`}</label>
+          <div><span class="small muted">Email</span><b style="display:block;margin-top:2px;overflow-wrap:anywhere">${S.loginEmail || DEMO_EMAIL}</b><div class="hint">You log in with this email.</div></div>
+          <label class="field"><span class="lbl">Mobile number (optional)</span>
+            <span class=${'phone' + (phoneBad ? ' bad' : '')}><span class="cc">+92</span><input type="tel" inputmode="numeric" autocomplete="tel-national" placeholder="300 1234567" value=${f.phone} onInput=${e => setF({ ...f, phone: e.target.value.replace(/\D/g, '').replace(/^92/, '').replace(/^0/, '').slice(0, 10) })} /></span>
+            ${phoneBad ? html`<div class="hint err">Enter a valid Pakistani mobile number, for example 300 1234567.</div>` : S.phone && f.phone !== S.phone ? html`<div class="hint">Selling and collecting pause for 24 hours after you change your number.</div>` : html`<div class="hint">So PGBX can call you about an order</div>`}</label>
           <label class="field"><span class="lbl">Address (optional)</span><textarea class="inp" rows="2" autocomplete="street-address" placeholder="House, street, area, city" value=${f.address || ''} onInput=${e => setF({ ...f, address: e.target.value })}></textarea></label>
         </div>
       </section>
-      <div class="pad" style="margin-top:24px"><button class="btn btn-primary" disabled=${!dirty || emailBad || nameBad || cnicBad || dobBad || S.sending} aria-busy=${!!S.sending} onClick=${() => A.saveProfile(f)}>${S.sending ? 'Saving…' : 'Save changes'}</button></div>
+      <div class="pad" style="margin-top:24px"><button class="btn btn-primary" disabled=${!dirty || phoneBad || nameBad || cnicBad || dobBad || S.sending} aria-busy=${!!S.sending} onClick=${() => A.saveProfile(f)}>${S.sending ? 'Saving…' : 'Save changes'}</button></div>
     </div>
   </div>`;
 }
@@ -1933,7 +1914,7 @@ function statementHtml(S, d, from, to) {
   return `<!doctype html><html><head><meta charset="utf-8"><title>PGBX statement ${from} to ${to}</title>
 <style>body{font:13px/1.5 -apple-system,BlinkMacSystemFont,system-ui,'Segoe UI',Roboto,Arial,sans-serif;color:#1D2B22;margin:32px}h1{font-family:ui-serif,'New York',Georgia,serif;color:#0B4A2C;margin:0}table{width:100%;border-collapse:collapse;margin-top:12px}th,td{padding:7px 8px;border-bottom:1px solid #ddd;text-align:left}th{background:#0B4A2C;color:#fff;font-size:11px;text-transform:uppercase}.m{color:#5F6D64}.box{border:1px solid #C8962B;border-radius:8px;padding:10px 12px;margin-top:12px}</style></head>
 <body><h1>PGBX wallet statement</h1><div class="m">Pakistan Gold Bullion Exchange${SHARIAH_APPROVED ? ' · Shariah compliant' : ''} · Office 1211, 12th Floor, Gold Tower, Saddar, Karachi</div>
-<div class="box"><b>${esc(S.profile.name)}</b> · CNIC ${esc(maskCnic(S.profile.cnic) || 'not verified')} · ${S.phone ? '+92 ' + esc(S.phone) : ''}<br>Period: ${from} to ${to} · Generated ${esc(dt(Date.now()))}</div>
+<div class="box"><b>${esc(S.profile.name)}</b> · CNIC ${esc(maskCnic(S.profile.cnic) || 'not verified')} · ${esc(S.loginEmail)}<br>Period: ${from} to ${to} · Generated ${esc(dt(Date.now()))}</div>
 <p><b>Opening holdings:</b> ${esc(holdText(d.opening))}<br><b>Closing holdings:</b> ${esc(holdText(d.closing))}</p>
 <table><tr><th>Date</th><th>Type</th><th>Product</th><th>Units</th><th>Price / unit</th><th>Receipt / reference</th></tr>${rows}</table>
 <h2 style="font-size:15px;margin-top:24px;color:#0B4A2C">$1 gold</h2><p><b>Balance today:</b> ${esc(fmtG(d.microGrams))} of 24K gold, pooled in 1-tola bars</p>
@@ -2184,7 +2165,7 @@ function NotifSettings({ S, A }) {
     <${TopBar} title="Notification settings" onBack=${A.back} />
     <div class="scroll">
       <div class="group inset">
-        ${[['push', 'Push notifications', LIVE ? 'On your phones' : 'On this phone', 'bell'], ...(LIVE ? [] : [['sms', 'SMS', 'To your mobile number', 'phone'], ['email', 'Email', S.profile.email || 'Add an email in Personal details', 'mail']])].map(([k, l, d, ic]) => html`<button class="row" onClick=${() => A.setNotif(k, !prefs[k])} role="switch" aria-checked=${prefs[k]}>
+        ${[['push', 'Push notifications', LIVE ? 'On your phones' : 'On this phone', 'bell'], ...(LIVE ? [] : [['sms', 'SMS', 'To your mobile number', 'phone'], ['email', 'Email', S.loginEmail || DEMO_EMAIL, 'mail']])].map(([k, l, d, ic]) => html`<button class="row" onClick=${() => A.setNotif(k, !prefs[k])} role="switch" aria-checked=${prefs[k]}>
           <span class="ri"><${Icon} n=${ic} c="sm"/></span><div class="rt"><b>${l}</b><span>${d}</span></div><${Switch} on=${prefs[k]} /></button>`)}
       </div>
       <p class="foot">${LIVE ? 'Notifications always appear in the app’s inbox. Security notices are always sent to your phone.' : 'Where we send notifications, besides the app.'}</p>
@@ -2193,7 +2174,7 @@ function NotifSettings({ S, A }) {
           <button class="row" onClick=${() => A.setNotif('alerts', prefs.alerts === false)} role="switch" aria-checked=${prefs.alerts !== false}>
             <div class="rt"><b>Price alerts</b><span>When a price reaches a target you set</span></div><${Switch} on=${prefs.alerts !== false} /></button>
           <div class="row"><div class="rt"><b>Purchases and collections</b><span>Receipts, collection codes and dealer updates. Always on, because they’re about your money and metal.</span></div><span class="tag neutral">Always on</span></div>
-          <div class="row"><div class="rt"><b>Security</b><span>New logins, PIN and number changes. Always on to protect your account.</span></div><span class="tag neutral">Always on</span></div>
+          <div class="row"><div class="rt"><b>Security</b><span>New logins, PIN and contact changes. Always on to protect your account.</span></div><span class="tag neutral">Always on</span></div>
         </div>
         <p class="foot">PGBX doesn’t send marketing messages from this app.</p>
       </section>
@@ -2207,18 +2188,17 @@ function NotifSettings({ S, A }) {
 const KYC_LABEL = { verified: 'Verified', none: 'Not verified', pending: 'Checking', reverify: 'Verify again', failed: 'Try again' };
 const KYC_TAG = { verified: 'success', none: 'warning', pending: 'neutral', reverify: 'warning', failed: 'danger' };
 function AccountScreen({ S, A }) {
-  const masked = S.phone ? `+92 ${S.phone.slice(0, 3)} ••• ${S.phone.slice(-4)}` : '+92 3•• ••• 4521';
   const initials = S.profile.name.split(' ').filter(Boolean).slice(0, 2).map(w => w[0].toUpperCase()).join('');
   const activeAlerts = S.alerts.filter(a => a.active).length;
   // Plain function (not a component defined in render) so rows keep their identity across the app's 1 s re-renders
   const R = ({ icon, label, value, go, tone }) => html`<button class="row" onClick=${go}><span class=${'ri' + (tone ? ' ' + tone : '')}><${Icon} n=${icon} c="sm"/></span><div class="rt"><b>${label}</b></div><span class="rv">${value || ''}<${Icon} n="chev" c="sm chev"/></span></button>`;
   const info = kind => () => A.push({ name: 'info', kind });
-  const logout = () => A.confirm({ title: 'Log out of PGBX?', body: 'You’ll need your mobile number and a one-time code to log in again. Your holdings stay safe.', confirm: 'Log out', danger: true, onConfirm: A.logout });
+  const logout = () => A.confirm({ title: 'Log out of PGBX?', body: 'You’ll need your email and password, or your Google account, to log in again. Your holdings stay safe.', confirm: 'Log out', danger: true, onConfirm: A.logout });
   return html`<div class="scroll">
     <${TabHead} title="Account" />
     <button class="profile-card" onClick=${() => A.push({ name: 'profile' })}>
-      <span class="avatar" aria-hidden="true">${initials}</span>
-      <div class="rt"><b style="font-size:17px">${S.profile.name}</b><span>${masked}</span></div>
+      <span class="avatar" aria-hidden="true">${initials || html`<${Icon} n="user"/>`}</span>
+      <div class="rt"><b style="font-size:17px">${S.profile.name || 'Your account'}</b><span style="overflow-wrap:anywhere">${S.loginEmail || DEMO_EMAIL}</span></div>
       <${Icon} n="chev" c="sm chev"/>
     </button>
 
@@ -2385,9 +2365,9 @@ function InfoScreen({ S, A, kind }) {
       <h3>What this is</h3>
       <p>A working prototype of the PGBX customer app, built to test the experience before launch. Rates are live; everything else uses sample data stored only in this browser.</p>
       <h3>Live</h3>
-      <ul><li>Gold, silver, platinum, palladium and copper prices, converted at the live USD/PKR rate</li><li>Login codes by SMS, once PGBX connects its SMS provider</li></ul>
+      <ul><li>Gold, silver, platinum, palladium and copper prices, converted at the live USD/PKR rate</li></ul>
       <h3>Sample or simulated</h3>
-      <ul><li>The customer, wallet, orders and four dealers</li><li>Product premiums, sell spread and purchase limits</li><li>Payments, identity checks and the camera</li><li>The dealer map and the customer’s location</li><li>Notifications, which appear in the app only</li></ul>
+      <ul><li>The login, customer, wallet, orders and four dealers</li><li>Product premiums, sell spread and purchase limits</li><li>Payments, identity checks and the camera</li><li>The dealer map and the customer’s location</li><li>Notifications, which appear in the app only</li></ul>
       <h3>Still to be decided by PGBX</h3>
       <ul><li>Payment channels and providers: <${Tbc}/></li><li>Identity verification provider: <${Tbc}/></li><li>Push, SMS and email providers: <${Tbc}/></li><li>Map provider: <${Tbc}/></li><li>Urdu at launch: <${Tbc}/></li><li>Written Shariah approval behind the “Shariah compliant” badge: <${Tbc}/></li></ul>
       <h3>Demo controls</h3>
@@ -2862,7 +2842,7 @@ const GUEST_REASON = { buy: 'Log in to buy gold and silver.', wallet: 'Log in to
 
 // Prototype data is kept in this browser so a refresh does not wipe the demo. Sample data only; nothing leaves the device.
 const STORE_KEY = LIVE ? 'pgbx-device-v1' : 'pgbx-demo-v1';
-const KEEP = LIVE ? ['worth', 'cart', 'pin', 'pinFails', 'pinLockUntil', 'phone', 'biometric', 'notifPrefs', 'tips', 'pinSet', 'loggedIn'] : ['ledger', 'orders', 'redemptions', 'dealerStock', 'cart', 'profile', 'kyc', 'pin', 'pinFails', 'pinLockUntil', 'phone',
+const KEEP = LIVE ? ['worth', 'cart', 'pin', 'pinFails', 'pinLockUntil', 'loginEmail', 'phone', 'biometric', 'notifPrefs', 'tips', 'pinSet', 'loggedIn'] : ['ledger', 'orders', 'redemptions', 'dealerStock', 'cart', 'profile', 'kyc', 'pin', 'pinFails', 'pinLockUntil', 'loginEmail', 'phone',
   'notifications', 'notifPrefs', 'alerts', 'biometric', 'tab', 'buyMetal', 'loggedIn', 'pinSet', 'tips', 'appraisals', 'giftOrders', 'worth', 'micro', 'chats', 'barSales'];
 function loadSaved() { try { const d = JSON.parse(localStorage.getItem(STORE_KEY) || 'null'); return d && d.v === 1 && d.s && typeof d.s === 'object' ? sanitizeSaved(d.s) : null; } catch (e) { return null; } }
 
@@ -2900,6 +2880,7 @@ function sanitizeSaved(s) {
   if (str(s.pin) && (LIVE ? /^h1\$[0-9a-f]{32}\$[0-9a-f]{64}$/ : /^\d{4}$/).test(s.pin)) out.pin = s.pin;
   if (int(s.pinFails, 0, PIN_MAX_FAILS)) out.pinFails = s.pinFails;
   if (num(s.pinLockUntil)) out.pinLockUntil = Math.min(s.pinLockUntil, Date.now() + 30000);
+  if (str(s.loginEmail) && EMAIL_RE.test(s.loginEmail)) out.loginEmail = s.loginEmail;
   if (str(s.phone) && (s.phone === '' || PK_MOBILE.test(s.phone))) out.phone = s.phone;
   if (typeof s.biometric === 'boolean') out.biometric = s.biometric;
   const metalOk = m => m === 'gold' || m === 'silver';
@@ -2928,7 +2909,7 @@ const SAVED = loadSaved();
 const CARRY_NOTE = (() => { try { const n = sessionStorage.getItem('pgbx-note'); sessionStorage.removeItem('pgbx-note'); return n || ''; } catch (e) { return ''; } })();
 
 // Account data. Cleared on logout and session end; hidden while browsing as a guest.
-const ACCOUNT_BLANK = LIVE ? { synced: false, missing: [], lastIban: '', termsVersion: null, ledger: [], orders: [], redemptions: [], notifications: [], alerts: [], appraisals: [], giftOrders: [], chats: [], barSales: [], banner: null, apprDraft: null, giftDraft: null, micro: { grams: 0, txns: [], lots: null },
+const ACCOUNT_BLANK = LIVE ? { synced: false, phone: '', missing: [], lastIban: '', termsVersion: null, ledger: [], orders: [], redemptions: [], notifications: [], alerts: [], appraisals: [], giftOrders: [], chats: [], barSales: [], banner: null, apprDraft: null, giftDraft: null, micro: { grams: 0, txns: [], lots: null },
   profile: { name: '', cnic: '', dob: '', email: '', address: '' }, kyc: { status: 'none', at: null }, checkout: [], lock: null } : {};
 const GUEST_VIEW = { ledger: [], orders: [], redemptions: [], notifications: [], alerts: [], appraisals: [], giftOrders: [], chats: [], barSales: [], banner: null, micro: { grams: 0, txns: [], lots: { buy: { no: 1, filled: 0 }, sell: { no: 1, filled: 0 } } } };
 // A request key for a draft: the same draft sent twice (a retry after a lost answer) books once; any change makes a new one
@@ -2942,7 +2923,7 @@ function App() {
   const [phase, setPhase] = useState(START === 'home' ? 'app' : START === 'login' ? 'login' : START === 'pin' ? 'pin' : 'splash');
   const returning = !!(SAVED && SAVED.loggedIn);   // a returning customer unlocks with the PIN instead of logging in again
   const [st, setSt] = useState(() => ({
-    guest: false, tab: 'rates', stack: [], navDir: 'fade', buyMetal: 'gold', qty: 1, lock: null, method: 'bank', paying: false, phone: '',
+    guest: false, tab: 'rates', stack: [], navDir: 'fade', buyMetal: 'gold', qty: 1, lock: null, method: 'bank', paying: false, loginEmail: '', phone: '',
     rates: initialRates(), ledger: LIVE ? [] : initialLedger(), orders: [], redemptions: [], dealerStock: LIVE ? {} : initialDealerStock(), premiums: null,
     biometric: !LIVE, toast: null, lockNote: '', loginNote: '',   // production: only when the customer switches it on
     // loginIntent: why the customer was sent to log in and where to take them afterwards ({ note, go: { tab } | { pid } })
@@ -2958,7 +2939,7 @@ function App() {
     micro: { grams: 0, txns: [], lots: { buy: { no: 3, filled: 7.912 }, sell: { no: 1, filled: 2.406 } } }, microQuote: null,
     notifications: [], banner: null, notifPrefs: { push: true, sms: true, email: false, alerts: true },
     alerts: [], history: {}, dialog: null, offline: typeof navigator !== 'undefined' && navigator.onLine === false,
-    otpCfg: { checked: false, configured: false, channels: ['sms'] },
+    authCfg: LIVE ? { checked: false } : { checked: true, google: true },
     loggedIn: false,
     ...(SAVED || {}),
     ...(START === 'home' ? { loggedIn: true } : {}),
@@ -3010,14 +2991,19 @@ function App() {
     return () => { removeEventListener('online', on); removeEventListener('offline', off); };
   }, []);
 
-  // FR-A1: ask the server whether a real SMS / WhatsApp provider is connected
-  // Demo mode only when the server explicitly answers configured:false; an unreachable server is an error, never a bypass.
-  // Production with the server answering but login not switched on (no database or SMS provider yet): say so, rather
-  // than blame the customer's connection
-  const checkOtp = () => { set({ otpCfg: { checked: false, configured: false, channels: ['sms'] } }); otpCall().then(d => set({ otpCfg: d.error === 'unreachable' || typeof d.configured !== 'boolean' || (LIVE && !d.configured)
-    ? { checked: true, unreachable: true, notReady: d.error !== 'unreachable' && d.configured === false, configured: false, channels: [] }
-    : { checked: true, configured: d.configured, channels: d.channels && d.channels.length ? d.channels : ['sms'] } })); };
-  useEffect(checkOtp, []);
+  // FR-A1: ask the server how customers log in. When it answers but login isn't switched on (no database or Firebase
+  // settings yet), say so rather than blame the customer's connection.
+  const checkAuth = () => {
+    if (!LIVE) return;
+    set({ authCfg: { checked: false } });
+    Live.config().then(c => {
+      applyLimits(c.limits);
+      const on = !!c.live && !!c.login && c.login.mode !== 'off';
+      set({ authCfg: on ? { checked: true, test: c.login.mode === 'test', google: Live.googleReady() } : { checked: true, unreachable: true, notReady: true } });
+    }, () => set({ authCfg: { checked: true, unreachable: true } }));
+  };
+  useEffect(checkAuth, []);
+  useEffect(() => { if (LIVE && phase === 'login' && st.authCfg.checked) Live.warmLogin(); }, [phase, st.authCfg.checked]);
 
   // Live rates: poll the server every 10 s (FR-R1). If it never answers, fall back to simulation.
   useEffect(() => {
@@ -3365,7 +3351,7 @@ function App() {
       setPhase('login');
     },
     forgotPin: () => { if (LIVE && st.biometric) Live.disableBio().catch(() => { });
-      set({ biometric: false, pinReset: true, lockNote: '', loginNote: '', loginIntent: { note: 'Log in with your mobile number to choose a new PIN.' } }); setPhase('login'); },
+      set({ biometric: false, pinReset: true, lockNote: '', loginNote: '', loginIntent: { note: 'Log in again to choose a new PIN.' } }); setPhase('login'); },
     dismissTip: k => set(s => ({ tips: { ...s.tips, [k]: true } })),
     removeLine: pid => {
       const line = st.cart.find(l => l.pid === pid); if (!line) return;
@@ -3768,11 +3754,11 @@ function App() {
       }
       const idChanged = ['name', 'cnic', 'dob'].some(k => (f[k] || '') !== (st.profile[k] || ''));
       const reverify = idChanged && st.kyc.status === 'verified';
-      set(s => ({ profile: { ...f, name: f.name.trim() }, kyc: reverify ? { ...s.kyc, status: 'reverify' } : s.kyc, navDir: 'back', stack: s.stack.slice(0, -1) }));
+      const { phone, ...profile } = f;
+      set(s => ({ phone, profile: { ...profile, name: f.name.trim() }, kyc: reverify ? { ...s.kyc, status: 'reverify' } : s.kyc, navDir: 'back', stack: s.stack.slice(0, -1) }));
       notify('account', reverify ? 'Identity details changed' : 'Profile updated', reverify ? 'Verify your identity again before your next purchase.' : 'Your contact details were saved.', true);
       toast(reverify ? 'Saved. Verify your identity again before your next purchase.' : 'Changes saved');
     },
-    changePhone: n => { if (LIVE) { sync(); toast('Mobile number updated'); return; } set({ phone: n }); notify('security', 'Mobile number changed', `Your account now uses +92 ${n.slice(0, 3)} ${n.slice(3)}. If this wasn’t you, contact PGBX.`, true); toast('Mobile number updated'); },
     markAllRead: () => { readAt.current = Date.now(); set(s => ({ notifications: s.notifications.map(n => ({ ...n, read: true })) })); if (LIVE) Live.markRead().catch(liveFail); },
     addAlert: (metal, dir, target) => { if (st.guest) { A.login('Log in to get price alerts.', { tab: 'rates' }); return; } if (LIVE) { Live.addAlert(metal, dir, target).then(a => { set(s => ({ alerts: [a, ...s.alerts] })); toast(`We’ll notify you when ${metalName(metal).toLowerCase()} goes ${dir} ${fmt(target)}`); }, liveFail); return; } set(s => ({ alerts: [...s.alerts, { id: uid(), metal, dir, target, active: true }] })); toast(`We’ll notify you when ${metalName(metal).toLowerCase()} goes ${dir} ${fmt(target)}`); },
     removeAlert: id => {
@@ -3895,7 +3881,7 @@ function App() {
     if (f >= PIN_MAX_FAILS) {
       // The PIN is forgotten on this phone (so a reload can't offer it again) and the server session is ended.
       if (LIVE) Live.logout();
-      set({ ...ACCOUNT_BLANK, pin: null, pinSet: false, pinFails: 0, pinLockUntil: 0, stack: [], loggedIn: false, guest: false, pinReset: true, loginNote: `${PIN_MAX_FAILS} wrong PINs. For your security, log in again with your mobile number, then choose a new PIN.` });
+      set({ ...ACCOUNT_BLANK, pin: null, pinSet: false, pinFails: 0, pinLockUntil: 0, stack: [], loggedIn: false, guest: false, pinReset: true, loginNote: `${PIN_MAX_FAILS} wrong PINs. For your security, log in again, then choose a new PIN.` });
       notify('security', 'Session ended after wrong PINs', `${PIN_MAX_FAILS} wrong PIN attempts on this device. If this wasn’t you, contact PGBX.`);
       setPhase('login'); return;
     }
@@ -4000,16 +3986,16 @@ function App() {
     <div class="device-inner">
       <${StatusBar} light=${darkTop} />
       ${phase === 'splash' && html`<${Splash} rates=${st.rates} quick=${returning} onDone=${() => {  setPhase(returning ? 'pin' : 'login'); }} />`}
-      ${phase === 'login' && html`<${Login} S=${S} note=${st.loginNote} intent=${st.loginIntent && st.loginIntent.note} hasPin=${st.pinSet && !st.pinReset} onRetry=${checkOtp} onDone=${phone => {
+      ${phase === 'login' && html`<${Login} S=${S} note=${st.loginNote} intent=${st.loginIntent && st.loginIntent.note} hasPin=${st.pinSet && !st.pinReset} reauth=${st.pinReset || !!st.loginNote || !!SAVED} onRetry=${checkAuth} onDone=${email => {
         // Another customer on this phone: nothing of the previous one's carries over (data, cart, PIN, biometrics)
-        const other = phone !== st.phone;
+        const other = email !== st.loginEmail;
         // (what this person just started as a guest, such as an appraisal from the calculator, comes along)
         const mine = st.loginIntent && st.loginIntent.go && st.loginIntent.go.push ? { apprDraft: st.apprDraft, giftDraft: st.giftDraft, worth: st.worth } : { worth: [] };
-        if (other) set({ ...ACCOUNT_BLANK, ...(LIVE ? {} : { pin: null, pinSet: false }), cart: [], ...mine, biometric: !LIVE && st.biometric, pinFails: 0, pinLockUntil: 0 });
-        set({ phone });
+        if (other) set({ ...ACCOUNT_BLANK, ...(LIVE ? {} : { pin: null, pinSet: false, phone: '' }), cart: [], ...mine, biometric: !LIVE && st.biometric, pinFails: 0, pinLockUntil: 0 });
+        set({ loginEmail: email });
         if (other && !LIVE) setPhase('createpin'); else afterLogin();
         if (LIVE) { knownNotes.current = null; sync(); return; }
-        notify('security', 'New login on this device', `Logged in with +92 ${phone.slice(0, 3)} ${phone.slice(3)}. If this wasn’t you, contact PGBX.`, true);
+        notify('security', 'New login on this device', `Logged in with ${email}. If this wasn’t you, contact PGBX.`, true);
       }} onBrowse=${browse} onPin=${() => setPhase('pin')} />`}
       ${phase === 'pin' && html`<${LockScreen} pin=${st.pin} fails=${st.pinFails} lockUntil=${st.pinLockUntil} now=${now} biometric=${st.biometric} note=${st.lockNote}
           liveCheck=${liveCheck} liveBio=${liveBio}

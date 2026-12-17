@@ -5,7 +5,7 @@ import http from 'node:http';
 import { createMemoryDb } from '../server/memory-db.mjs';
 import { hashPassword, newTotpSecret, totp, sign } from '../server/security.mjs';
 
-Object.assign(process.env, { OTP_TEST_MODE: '1', PAYMENT_PROVIDER: 'sandbox', KYC_PROVIDER: 'sandbox', PAYMENT_WEBHOOK_SECRET: 'whsec-test', CRON_SECRET: 'cron-test' });
+Object.assign(process.env, { AUTH_TEST_MODE: '1', PAYMENT_PROVIDER: 'sandbox', KYC_PROVIDER: 'sandbox', PAYMENT_WEBHOOK_SECRET: 'whsec-test', CRON_SECRET: 'cron-test' });
 const { handle } = await import('../server/api.mjs');
 
 let db, server, base;
@@ -22,8 +22,10 @@ async function call(method, path, { body, token, ip = '10.1.0.1', headers = {}, 
 const ok = r => { assert.equal(r.status, 200, JSON.stringify(r.data)); return r.data; };
 const err = (r, status, code) => { assert.equal(r.status, status, JSON.stringify(r.data)); if (code) assert.equal(r.data.error, code); assert.ok(r.data.message); return r.data; };
 async function login(phone, ip) {
-  ok(await call('POST', '/api/v1/auth/otp/start', { body: { phone }, ip }));
-  return ok(await call('POST', '/api/v1/auth/otp/verify', { body: { phone, code: '123456', cookie: false }, ip })).token;
+  // the number in the test stands for a customer: it is their email's first part and their contact number
+  const r = ok(await call('POST', '/api/v1/auth/login', { body: { testEmail: phone + '@test.pk', cookie: false }, ip }));
+  await db.query(`update customers set phone = $2 where id = $1`, [r.customer.id, phone]);
+  return r.token;
 }
 const kycBody = (phone, extra = {}) => ({ cnic: '42201' + phone.slice(-7) + '3', name: 'Bilal Ahmed', dob: '1988-03-14', expiry: '2032-01-01', ...extra });
 async function verified(phone, ip) {
@@ -54,7 +56,7 @@ test('P0: identity details can’t change while a check is under review; changin
   assert.equal(ok(await call('POST', `/api/v1/kyc/${k.check.id}/submit`, { token: t, body: kycBody('3002220001', { name: 'Please Review Me' }) })).status, 'review');
   err(await call('PATCH', '/api/v1/me', { token: t, body: { name: 'Someone Else' } }), 409, 'KYC_IN_PROGRESS');
   err(await call('PATCH', '/api/v1/me', { token: t, body: { cnic: '4220199999993' } }), 409, 'KYC_IN_PROGRESS');
-  ok(await call('PATCH', '/api/v1/me', { token: t, body: { email: 'ok@example.com' } }));       // other fields still fine
+  ok(await call('PATCH', '/api/v1/me', { token: t, body: { address: 'House 1, Street 2' } }));       // other fields still fine
   err(await call('POST', '/api/v1/kyc', { token: t, body: {} }), 409, 'KYC_IN_PROGRESS');
   assert.equal(ok(await call('GET', '/api/v1/me', { token: t })).profile.name, 'Please Review Me');
 
@@ -80,20 +82,13 @@ test('identity check: real dates, 18 or older, unexpired CNIC, one CNIC per acco
   assert.equal(ok(await submit({ cnic: kycBody('3002220004').cnic })).status, 'review');
 });
 
-test('changing the mobile number: validated, rate limited before lookup, other sessions signed out', async () => {
+test('the email is the login and can’t be edited; the contact number is checked and need not be unique', async () => {
   const t = await login('3002220005', '10.1.3.1');
-  const other = ok(await call('POST', '/api/v1/auth/otp/verify', { body: { phone: '3002220005', code: '123456', cookie: false }, ip: '10.1.3.2' })).token;   // a second device
   await login('3002220006', '10.1.3.3');
-  err(await call('POST', '/api/v1/me/phone/start', { token: t, body: { phone: '3002220006' } }), 409, 'PHONE_IN_USE');
-  err(await call('POST', '/api/v1/me/phone/verify', { token: t, body: { phone: 'abc', code: '123456' } }), 400, 'BAD_CODE');
-  err(await call('POST', '/api/v1/me/phone/verify', { token: t, body: { phone: '3002220006', code: '123456' } }), 409, 'PHONE_IN_USE');
-  ok(await call('POST', '/api/v1/me/phone/start', { token: t, body: { phone: '3002220007' } }));
-  ok(await call('POST', '/api/v1/me/phone/verify', { token: t, body: { phone: '3002220007', code: '123456' } }));
-  assert.equal(ok(await call('GET', '/api/v1/me', { token: t })).profile.phone, '3002220007');
-  err(await call('GET', '/api/v1/me', { token: other }), 401, 'SESSION_EXPIRED');
-  // after 3 attempts in an hour the limit applies even to a number in use (no free lookups)
-  err(await call('POST', '/api/v1/me/phone/start', { token: t, body: { phone: '3002220006' } }), 409, 'PHONE_IN_USE');
-  err(await call('POST', '/api/v1/me/phone/start', { token: t, body: { phone: '3002220006' } }), 429, 'RATE_LIMITED');
+  err(await call('PATCH', '/api/v1/me', { token: t, body: { phone: 'abc1' } }), 400, 'BAD_PHONE');
+  ok(await call('PATCH', '/api/v1/me', { token: t, body: { phone: '0300 2220006', email: 'someone@else.pk' } }));
+  const me = ok(await call('GET', '/api/v1/me', { token: t })).profile;
+  assert.equal(me.phone, '3002220006'); assert.equal(me.email, '3002220005@test.pk');
 });
 
 test('payment webhook ignores non-final statuses; a provider that can’t start a payment closes the order', async () => {
@@ -167,11 +162,11 @@ test('bad input is a 4xx, never a server error', async () => {
   err(await call('GET', '/api/v1/orders/%E0%A4%A', { token: t }), 400, 'BAD_PATH');                  // malformed percent-encoding
   err(await call('GET', '/api/v1/orders/not-a-uuid', { token: t }), 400, 'BAD_ID');
   err(await call('GET', '/api/v1/config?path=config&path=admin/overview'), 400, 'BAD_PATH');
-  const v = await call('POST', '/api/v1/auth/otp/verify', { body: { phone: '3002220009', code: '123456' }, ip: '10.1.7.1' });
+  const v = await call('POST', '/api/v1/auth/login', { body: { testEmail: '3002220009' + '@test.pk' }, ip: '10.1.7.1' });
   const cookie = v.headers.get('set-cookie').split(';')[0];
   err(await call('PATCH', '/api/v1/me', { headers: { cookie, origin: 'null' }, body: { email: 'a@b.co' } }), 403, 'BAD_ORIGIN');
   err(await call('PATCH', '/api/v1/me', { headers: { cookie, origin: 'https://pgbx-app-evil.vercel.app' }, body: { email: 'a@b.co' } }), 403, 'BAD_ORIGIN');
-  err(await call('POST', '/api/v1/auth/otp/start', { raw: '{"phone":"' + 'é'.repeat(40000) + '"}' }), 413, 'TOO_LARGE');
+  err(await call('POST', '/api/v1/auth/login', { raw: '{"testEmail":"' + 'é'.repeat(40000) + '"}' }), 413, 'TOO_LARGE');
   assert.equal((await call('GET', '/api/v1/config')).headers.get('vary'), 'Origin');
 });
 

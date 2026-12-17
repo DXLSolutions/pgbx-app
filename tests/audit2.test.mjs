@@ -5,7 +5,7 @@ import http from 'node:http';
 import { createMemoryDb } from '../server/memory-db.mjs';
 import { hashPassword, newTotpSecret, totp, sign } from '../server/security.mjs';
 
-Object.assign(process.env, { OTP_TEST_MODE: '1', PAYMENT_PROVIDER: 'sandbox', KYC_PROVIDER: 'sandbox', PAYMENT_WEBHOOK_SECRET: 'whsec-test', CRON_SECRET: 'cron-test' });
+Object.assign(process.env, { AUTH_TEST_MODE: '1', PAYMENT_PROVIDER: 'sandbox', KYC_PROVIDER: 'sandbox', PAYMENT_WEBHOOK_SECRET: 'whsec-test', CRON_SECRET: 'cron-test' });
 const { handle } = await import('../server/api.mjs');
 
 let db, server, base;
@@ -22,8 +22,10 @@ async function call(method, path, { body, token, ip = '10.1.0.1', headers = {}, 
 const ok = r => { assert.equal(r.status, 200, JSON.stringify(r.data)); return r.data; };
 const err = (r, status, code) => { assert.equal(r.status, status, JSON.stringify(r.data)); if (code) assert.equal(r.data.error, code); assert.ok(r.data.message); return r.data; };
 async function login(phone, ip) {
-  ok(await call('POST', '/api/v1/auth/otp/start', { body: { phone }, ip }));
-  return ok(await call('POST', '/api/v1/auth/otp/verify', { body: { phone, code: '123456', cookie: false }, ip })).token;
+  // the number in the test stands for a customer: it is their email's first part and their contact number
+  const r = ok(await call('POST', '/api/v1/auth/login', { body: { testEmail: phone + '@test.pk', cookie: false }, ip }));
+  await db.query(`update customers set phone = $2 where id = $1`, [r.customer.id, phone]);
+  return r.token;
 }
 const kycBody = (phone, extra = {}) => ({ cnic: '42201' + phone.slice(-7) + '3', name: 'Bilal Ahmed', dob: '1988-03-14', expiry: '2032-01-01', ...extra });
 async function verified(phone, ip) {
@@ -74,14 +76,12 @@ test('C1: a second identity check can’t replace the identity under review', as
   assert.equal(me.kyc.status, 'verified'); assert.equal(me.profile.name, 'Please Review Me');
 });
 
-test('H5/M24: changing the number needs a recent login; sales and collections pause for a day', async () => {
-  const t = await verified('3004440002', '10.4.1.1');
-  await db.query(`update sessions set created_at = now() - interval '1 hour' where customer_id = (select id from customers where phone = '3004440002')`);
-  err(await call('POST', '/api/v1/me/phone/start', { token: t, body: { phone: '3004440099' } }), 403, 'REAUTH_REQUIRED');
-  err(await call('POST', '/api/v1/me/phone/verify', { token: t, body: { phone: '3004440099', code: '123456' } }), 403, 'REAUTH_REQUIRED');
-  const t2 = ok(await call('POST', '/api/v1/auth/otp/verify', { body: { phone: '3004440002', code: '123456', cookie: false }, ip: '10.4.1.2' })).token;
-  ok(await call('POST', '/api/v1/me/phone/start', { token: t2, body: { phone: '3004440099' }, ip: '10.4.1.2' }));
-  ok(await call('POST', '/api/v1/me/phone/verify', { token: t2, body: { phone: '3004440099', code: '123456' }, ip: '10.4.1.2' }));
+test('H5/M24: replacing the contact number pauses sales and collections for a day; the first number doesn’t', async () => {
+  const t2 = await verified('3004440002', '10.4.1.1');
+  await db.query(`update customers set phone = null where phone = '3004440002'`);
+  ok(await call('PATCH', '/api/v1/me', { token: t2, body: { phone: '3004440002' } }));
+  assert.equal((await db.one(`select phone_changed_at at from customers where phone = '3004440002'`)).at, null);
+  ok(await call('PATCH', '/api/v1/me', { token: t2, body: { phone: '3004440099' } }));
   err(await call('POST', '/api/v1/micro/sell', { token: t2, body: { grams: 0.001, iban: 'PK36SCBL0000001123456702', idempotencyKey: key() } }), 403, 'PHONE_RECENTLY_CHANGED');
   err(await call('POST', '/api/v1/redemptions', { token: t2, body: { productId: 'g-1g', units: 1, dealerId: 'd1' } }), 403, 'PHONE_RECENTLY_CHANGED');
 });

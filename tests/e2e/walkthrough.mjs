@@ -1,7 +1,7 @@
 // Customer walkthrough of the production app (/live) on a phone-sized screen, against the local dev server.
 // Run: node tests/e2e/walkthrough.mjs [shotsDir]     (needs Playwright with Chromium; not part of npm test)
 // The production build calls https://pgbx-app.vercel.app; those calls are sent to the local server instead.
-// Two runs: login switched on (test code 123456) and login not switched on (no SMS provider), where the app must say
+// Two runs: login switched on (test mode: any email) and login not switched on (no Firebase settings), where the app must say
 // so plainly instead of blaming the customer's connection.
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
@@ -56,23 +56,32 @@ const browser = await chromium.launch({ executablePath: fs.existsSync('/opt/pw-b
   try {
     await page.goto(`http://127.0.0.1:${port}/live/`); await wait(2500);
     await shot(page, '01-first-screen');
+    const button = name => page.getByRole('button', { name, exact: true });
+    const email = page.locator('input[type=email]'), password = page.locator('input[autocomplete$=password]');
     let t = await text(page);
-    if (/Get started|Log in|Continue/i.test(t) && !(await page.locator('input[type=tel]').count())) {
-      for (const label of ['Get started', 'Log in', 'Continue']) { if ((await page.getByText(label).count()) > 0) { await tapText(page, label); break; } }
-    }
-    await page.locator('input[type=tel]').first().fill('3001234567'); await wait(400);
-    await shot(page, '02-phone-entered');
-    await page.getByRole('button', { name: /Send code/ }).click(); await wait(1500);
+    check('a new phone starts with creating an account, with Google', /Create your account/.test(t) && /Continue with Google/.test(t));
+    check('no mobile number is asked', !(await page.locator('input[type=tel]').count()) && !/\+92|SMS/.test(t));
+    await email.fill('not-an-email'); await password.fill('short'); await button('Create account').click(); await wait(300);
     t = await text(page);
-    check('login code is sent', /Enter the code/.test(t), t.match(/Can.t reach[^\n]*|isn.t available[^\n]*/)?.[0] || '');
-    await shot(page, '03-code-screen');
-    await page.locator('input[autocomplete=one-time-code]').fill('123456'); await wait(3000);
+    check('a bad email and a weak password are explained', /Enter a valid email/.test(t) && /Use at least 8 characters/.test(t));
+    await shot(page, '02-errors');
+    await email.fill('Walk.Through@example.com'); await password.fill('gold-bar-24k');
+    await button('Show password').click(); check('the password can be shown', (await password.getAttribute('type')) === 'text');
+    await button('I already have an account').click(); await wait(400); await shot(page, '02-login');
+    await button('Forgot password?').click(); await wait(400); await shot(page, '02-reset');
+    await button('Send link').click(); await wait(600); check('password reset answers the same for any address', /If there.s an account for walk\.through@example\.com/.test(await text(page)));
+    await button('Back to log in').click(); await wait(400); await button('Create an account').click(); await wait(400);
+    await password.fill('gold-bar-24k'); await button('Create account').click(); await wait(800);
+    t = await text(page);
+    check('the email has to be confirmed', /Confirm your email/.test(t) && /walk\.through@example\.com/.test(t), t.match(/Can.t reach[^\n]*|isn.t available[^\n]*/)?.[0] || '');
+    await shot(page, '03-confirm-email');
+    await button('I’ve confirmed my email').click(); await wait(2500);
     t = await text(page);
     if (/I accept/.test(t)) { await tapText(page, 'I accept'); }
-    await shot(page, '04-after-code');
+    await shot(page, '04-after-login');
     t = await text(page);
     const createPin = /Create|choose|PIN/i.test(t);
-    check('code accepted, PIN step shown', createPin, t.slice(0, 80).replace(/\n/g, ' | '));
+    check('logged in, PIN step shown', createPin, t.slice(0, 80).replace(/\n/g, ' | '));
     await pin(page, '1357'); await pin(page, '1357'); await wait(2500);
     t = await text(page);
     if (/Not now/.test(t)) await tapText(page, 'Not now');
@@ -85,6 +94,19 @@ const browser = await chromium.launch({ executablePath: fs.existsSync('/opt/pw-b
       if (await b.count()) { await b.first().click(); await wait(1500); await shot(page, name); check(`${tab} tab opens`, true); }
       else check(`${tab} tab opens`, false, 'tab not found');
     }
+    check('account shows the login email', /walk\.through@example\.com/.test(await text(page)));
+    await tapText(page, 'Personal details'); await wait(800);
+    await page.locator('input[type=tel]').fill('03001234567'); await page.locator('input[autocomplete=name]').fill('Walk Through'); await wait(300); await shot(page, '09-profile');
+    await button('Save changes').click(); await wait(1500);
+    check('an optional contact number is saved', /Changes saved/.test(await text(page)));
+    await page.getByText('Log out', { exact: true }).first().click(); await wait(600); await page.getByRole('alertdialog').getByText('Log out', { exact: true }).click(); await wait(1500);
+    t = await text(page);
+    check('after logging out: log in, email filled in', /Log in/.test(t) && (await email.inputValue()) === 'walk.through@example.com');
+    await shot(page, '09-logged-out');
+    await button('Continue with Google').click(); await wait(2500); await pin(page, '1357'); await pin(page, '1357'); await wait(2500);
+    await page.locator('.tabbar .tab', { hasText: 'Account' }).first().click(); await wait(1500);
+    t = await text(page);
+    check('Google login opens its own account', /google\.customer@pgbx\.test/.test(t) && !/Walk Through/.test(t));
     await page.locator('.tabbar .tab', { hasText: 'Buy' }).first().click(); await wait(1200);
     const firstProduct = page.locator('.row', { hasText: /gram|tola|mg/ }).first();
     if (await firstProduct.count()) {
@@ -109,11 +131,10 @@ const browser = await chromium.launch({ executablePath: fs.existsSync('/opt/pw-b
 // ---------- 2. login not switched on ----------
 {
   const port = 8198;
-  const srv = await server(port, { OTP_TEST_MODE: '' });
+  const srv = await server(port, { AUTH_TEST_MODE: '' });
   const { ctx, page, errors } = await phone(browser, port);
   try {
     await page.goto(`http://127.0.0.1:${port}/live/`); await wait(2500);
-    if (!(await page.locator('input[type=tel]').count())) for (const label of ['Get started', 'Log in', 'Continue']) if ((await page.getByText(label).count()) > 0) { await tapText(page, label); break; }
     await wait(1500);
     await shot(page, '20-login-not-ready');
     const t = await text(page);

@@ -11,8 +11,8 @@ for tracking, advertising or sold.
 | Apple category | Data type | Collected | Purpose | Linked |
 |---|---|---|---|---|
 | Contact Info | Name | Yes | App functionality | Yes |
-| Contact Info | Email address (optional) | Yes | App functionality | Yes |
-| Contact Info | Phone number | Yes | App functionality (login) | Yes |
+| Contact Info | Email address | Yes | App functionality (login) | Yes |
+| Contact Info | Phone number (optional) | Yes | App functionality | Yes |
 | Contact Info | Physical address (optional; gift and appraisal addresses) | Yes | App functionality | Yes |
 | Financial Info | Payment info (payment references; card details go to the payment provider) | Yes | App functionality | Yes |
 | Financial Info | Other financial info (holdings, transactions, bank account for payouts) | Yes | App functionality | Yes |
@@ -39,8 +39,8 @@ requires is kept for the retention period). **Deletion URL:** https://**[PGBX do
 | Google category | Data type | Collected | Optional? | Purpose |
 |---|---|---|---|---|
 | Personal info | Name | Yes | Required | Account management, fraud prevention and security, compliance |
-| Personal info | Email address | Yes | Optional | Account management |
-| Personal info | Phone number | Yes | Required | Account management (login), fraud prevention |
+| Personal info | Email address | Yes | Required | Account management (login), fraud prevention |
+| Personal info | Phone number | Yes | Optional | App functionality (calls about orders, appraisals, gifts) |
 | Personal info | Address | Yes | Optional | App functionality (gifts, appraisals) |
 | Personal info | Other info (CNIC number, date of birth) | Yes | Required for buying | Fraud prevention, security and compliance |
 | Financial info | Purchase history | Yes | Required | App functionality |

@@ -23,7 +23,7 @@ if (!/^https:\/\/[a-z0-9.-]+(:\d+)?$/i.test(api)) { console.error('--api must be
 
 // The sources the bundle is made from; their hash is written into the bundle so a test can tell when it's out of date
 export const SOURCES = ['app.js', 'live.js', 'vendor/htm-preact-standalone-3.1.1.module.js'];
-export const sourceHash = root => crypto.createHash('sha256').update(SOURCES.map(f => fs.readFileSync(path.join(root, f), 'utf8')).join('\0')).digest('hex').slice(0, 16);
+export const sourceHash = root => crypto.createHash('sha256').update(SOURCES.map(f => fs.readFileSync(path.join(root, f), 'utf8').replace(/\r\n/g, '\n')).join('\0')).digest('hex').slice(0, 16);
 async function bundle() {
   const src = fs.readFileSync(path.join(ROOT, 'app.js'), 'utf8');
   // BUILD and LIVE become build-time constants, so every `!LIVE && …` and `LIVE ? … : demo` branch is removed
@@ -36,14 +36,14 @@ async function bundle() {
   return `/* PGBX ${config.version} (${config.build}) · production build of app.js, live.js and htm-preact (licences: vendor/LICENSES.txt) · source ${sourceHash(ROOT)} */\n` + r.outputFiles[0].text;
 }
 const prodJs = await bundle();
-// Firebase phone login: its own file, loaded by live.js only on the login screen when the server uses Firebase
+// Firebase login (email and Google): its own file, loaded by live.js only on the login screen when the server uses Firebase
 async function firebaseBundle() {
   const r = await esbuild.build({ entryPoints: [path.join(ROOT, 'firebase-login.js')], bundle: true, minify: true, format: 'esm',
     target: ['es2020', 'safari14'], write: false, legalComments: 'none', logLevel: 'warning' });
-  return `/* PGBX ${config.version} (${config.build}) · Firebase phone login (firebase-login.js + Firebase JS SDK, Apache-2.0) */\n` + r.outputFiles[0].text;
+  return `/* PGBX ${config.version} (${config.build}) · Firebase login (firebase-login.js + Firebase JS SDK, Apache-2.0) */\n` + r.outputFiles[0].text;
 }
 const fbJs = await firebaseBundle();
-// Google's servers the Firebase phone login talks to: reCAPTCHA (the invisible robot check) and Firebase Auth
+// Google's servers the Firebase login talks to: Firebase Auth, its Google sign-in window and reCAPTCHA
 export const FIREBASE_CSP = {
   script: 'https://www.google.com https://www.gstatic.com https://apis.google.com',
   connect: 'https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://www.googleapis.com https://www.google.com',
@@ -62,7 +62,7 @@ function production(html, { assetBase }) {
   if (!out.includes('content="production"') || !out.includes(`src="${assetBase}app.js"`)) throw new Error('index.html changed: update scripts/build.mjs');
   return out;
 }
-const index = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
+const index = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8').replace(/\r\n/g, '\n');   // the same result on Windows
 
 // dist/: everything the native app bundles
 const dist = path.join(ROOT, 'dist');

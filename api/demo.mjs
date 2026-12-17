@@ -4,9 +4,8 @@
 // instead of signing in (POST /api/demo/v1/demo/session). The data resets every few hours and when the server restarts.
 //
 // This function runs in its own process on Vercel, so the settings below apply to the demo only.
-for (const k of ['DATABASE_URL', 'DATABASE_URL_SECRET', 'FIREBASE_WEB_CONFIG', 'FCM_SERVICE_ACCOUNT', 'GOOGLE_SERVICE_ACCOUNT', 'TWILIO_ACCOUNT_SID',
-  'TWILIO_AUTH_TOKEN', 'TWILIO_VERIFY_SERVICE_SID', 'TURNSTILE_SECRET', 'TURNSTILE_SITE_KEY', 'REVIEW_LOGIN']) delete process.env[k];
-Object.assign(process.env, { OTP_TEST_MODE: '1', PAYMENT_PROVIDER: 'sandbox', KYC_PROVIDER: 'sandbox', ALLOW_SANDBOX: '1',
+for (const k of ['DATABASE_URL', 'DATABASE_URL_SECRET', 'FIREBASE_WEB_CONFIG', 'FCM_SERVICE_ACCOUNT', 'GOOGLE_SERVICE_ACCOUNT', 'TURNSTILE_SECRET', 'TURNSTILE_SITE_KEY']) delete process.env[k];
+Object.assign(process.env, { AUTH_TEST_MODE: '1', PAYMENT_PROVIDER: 'sandbox', KYC_PROVIDER: 'sandbox', ALLOW_SANDBOX: '1',
   PAYMENT_WEBHOOK_SECRET: 'demo', KYC_WEBHOOK_SECRET: 'demo', CRON_SECRET: 'demo-' + Math.random() });
 
 import { Readable } from 'node:stream';
@@ -62,8 +61,9 @@ async function build() {
   let n = 0;
   for (const [ph, name, story, units] of people) {
     const ip = '10.9.1.' + (++n);
-    await call(db, 'POST', '/auth/otp/start', { phone: ph }, null, ip);
-    const t = (await call(db, 'POST', '/auth/otp/verify', { phone: ph, code: '123456', cookie: false, terms: '1.0', device: 'Demo phone' }, null, ip)).token;
+    const email = name.toLowerCase().split(' ').slice(0, 2).join('.') + '@example.com';
+    const t = (await call(db, 'POST', '/auth/login', { testEmail: email, cookie: false, terms: '1.0', device: 'Demo phone' }, null, ip)).token;
+    await call(db, 'PATCH', '/me', { phone: ph }, t, ip);
     await call(db, 'POST', '/auth/pin', { pin: '1357' }, t, ip);
     const k = await call(db, 'POST', '/kyc', {}, t, ip);
     await call(db, 'POST', `/kyc/${k.check.id}/submit`, { cnic: '42201' + ph.slice(-7) + '1', name, dob: '1991-04-12', expiry: '2031-08-30' }, t, ip);

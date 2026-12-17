@@ -5,7 +5,7 @@ import http from 'node:http';
 import { createMemoryDb } from '../server/memory-db.mjs';
 import { hashPassword, newTotpSecret, totp } from '../server/security.mjs';
 
-Object.assign(process.env, { OTP_TEST_MODE: '1', PAYMENT_PROVIDER: 'sandbox', KYC_PROVIDER: 'sandbox', PAYMENT_WEBHOOK_SECRET: 'whsec-test', CRON_SECRET: 'cron-test' });
+Object.assign(process.env, { AUTH_TEST_MODE: '1', PAYMENT_PROVIDER: 'sandbox', KYC_PROVIDER: 'sandbox', PAYMENT_WEBHOOK_SECRET: 'whsec-test', CRON_SECRET: 'cron-test' });
 const { handle } = await import('../server/api.mjs');
 
 let db, server, base;
@@ -21,8 +21,10 @@ const err = (r, status, code) => { assert.equal(r.status, status, JSON.stringify
 let n = 0;
 const phone = () => '30088' + String(10000 + ++n).slice(-5);
 async function login(ph) {
-  ok(await call('POST', '/api/v1/auth/otp/start', { body: { phone: ph }, ip: '10.8.1.' + n }));
-  return ok(await call('POST', '/api/v1/auth/otp/verify', { body: { phone: ph, code: '123456', cookie: false }, ip: '10.8.1.' + n })).token;
+  // the number in the test stands for a customer: it is their email's first part and their contact number
+  const r = ok(await call('POST', '/api/v1/auth/login', { body: { testEmail: ph + '@test.pk', cookie: false }, ip: '10.8.1.' + n }));
+  await db.query(`update customers set phone = $2 where id = $1`, [r.customer.id, ph]);
+  return r.token;
 }
 async function verified() {
   const ph = phone(); const token = await login(ph);
@@ -155,19 +157,3 @@ test('one /sync request returns every part the app shows, each the same as its o
   err(await call('GET', '/api/v1/sync'), 401);
 });
 
-test('the store-review number logs in with its own code only while REVIEW_LOGIN is set, and is audited', async () => {
-  const ph = '3009998887';
-  process.env.REVIEW_LOGIN = ph + ':482915:2099-12-31';
-  try {
-    ok(await call('POST', '/api/v1/auth/otp/start', { body: { phone: ph }, ip: '10.8.9.1' }));
-    err(await call('POST', '/api/v1/auth/otp/verify', { body: { phone: ph, code: '123456', cookie: false }, ip: '10.8.9.1' }), 400, 'WRONG_CODE');   // not the test code
-    const r = ok(await call('POST', '/api/v1/auth/otp/verify', { body: { phone: ph, code: '482915', cookie: false }, ip: '10.8.9.1' }));
-    assert.ok((await db.one(`select data from audit_log where entity_id = $1 and action in ('login', 'account.created') order by id desc limit 1`, [r.customer.id])).data.storeReview);
-    process.env.REVIEW_LOGIN = '3009998887:123456:2099-12-31';                      // the public test code is never accepted as a review code
-    ok(await call('POST', '/api/v1/auth/otp/start', { body: { phone: '3009998886' }, ip: '10.8.9.2' }));
-    process.env.REVIEW_LOGIN = ph + ':482915:2020-01-01';                 // past its last day: off
-    err(await call('POST', '/api/v1/auth/otp/verify', { body: { phone: ph, code: '482915', cookie: false }, ip: '10.8.9.4' }), 400, 'WRONG_CODE');
-  } finally { delete process.env.REVIEW_LOGIN; }
-  // switched off: the number is an ordinary number again
-  err(await call('POST', '/api/v1/auth/otp/verify', { body: { phone: ph, code: '482915', cookie: false }, ip: '10.8.9.3' }), 400, 'WRONG_CODE');
-});

@@ -9,7 +9,7 @@ Last updated 16 November 2026. Owner: DXL Solutions (Syed Ahmad Hassan).
 | Customer app | Live prices, buy and sell with the final rate confirmed by PGBX in chat, wallet, collect at dealers, $1 gold, gifts, appraisals, alerts | Android and iPhone apps (Capacitor), and the web at `/live` |
 | Admin panel | PGBX staff: orders, identity checks, rate chats, refunds, payouts, dealers, stock, settings, activity log | Web, `/admin` |
 | Dealer app | Counter staff: look up the collection code, check the CNIC, hand over the bar | Web, `/dealer` |
-| Server (API) | Business rules, payments, identity checks, SMS login, push notifications, scheduled jobs | Vercel (serverless) |
+| Server (API) | Business rules, payments, identity checks, login, push notifications, scheduled jobs | Vercel (serverless) |
 | Database | Accounts, orders, metal and money records (append only), audit log | Postgres (Supabase), not set up yet |
 | Push notifications | Phone notifications | Firebase project `pgbx-ac0f5` |
 
@@ -21,8 +21,8 @@ Phone app / web app / admin / dealer
               ▼
      Server on Vercel (pgbx-app.vercel.app, later PGBX's domain)
        │            │             │              │
-   Database     SMS provider   Payment gateway  Identity provider
-   (Supabase)   (login codes)  (to choose)      (to choose)
+   Database     Firebase       Payment gateway  Identity provider
+   (Supabase)   (login)        (to choose)      (to choose)
        │
    Firebase (push notifications only)
 ```
@@ -31,7 +31,7 @@ Phone app / web app / admin / dealer
 
 | Item | Location | Status |
 |---|---|---|
-| Code | GitHub `ateeqtrades/pgbx-app`, branch `claude/pgbx-mobile-prototype-xjq1vu` | Done. Public: make it private. Move to DXLSolutions once access works. |
+| Code | GitHub `DXLSolutions/pgbx-app` (private), branch `main`; changes come in through pull requests | Done. |
 | Ibrahim's code | GitHub `DXLSolutions/pgbx-frontend`, `DXLSolutions/pgbx-backend` | No access yet (see section 6) |
 | Hosting | Vercel project `pgbx-app` | Live: https://pgbx-app.vercel.app |
 | Firebase | Project `pgbx-ac0f5` (Blaze plan) | Android app registered, fingerprints added, push key in Vercel |
@@ -95,7 +95,7 @@ Phone app / web app / admin / dealer
 - [ ] Authorisation letter allowing DXL Solutions to publish the PGBX app.
 - [ ] Licence or registration documents for dealing in precious metals.
 - [ ] Choose a payment gateway and an identity check (CNIC) provider.
-- [ ] SMS provider for login codes (local provider recommended, or Twilio).
+- [ ] Firebase: switch on Email/Password and Google login, add the Android SHA-1 keys (see README, Customer login).
 - [ ] Written Shariah approval; lawyer's review of terms and privacy policy.
 - [ ] Business settings: premiums, spread, limits, fees, payout times, dealer list, opening stock with serial numbers, record retention period.
 - [ ] Support staff for the rate chat during testing and after launch.
@@ -103,7 +103,6 @@ Phone app / web app / admin / dealer
 ### Development (Claude Code)
 - [ ] Android release build as soon as the key reset is approved.
 - [ ] Connect the payment gateway (2 to 4 days) and identity provider (3 to 5 days) once chosen.
-- [ ] Optional: local SMS provider (about 1 day), or Firebase phone login if preferred.
 - [ ] Set up the production database, settings and staff accounts.
 - [ ] Move the code to DXLSolutions GitHub.
 - [ ] iPhone build support and store submissions.
