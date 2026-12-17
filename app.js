@@ -103,7 +103,7 @@ const DEMO_EMAIL = 'ahmed.khan@example.com';
 async function authCall(kind, ...args) {
   if (!LIVE) {
     await new Promise(r => setTimeout(r, 650));
-    return kind === 'signUp' ? { verify: true, sent: true } : kind === 'signIn' ? { email: args[0] } : kind === 'googleLogin' ? { email: DEMO_EMAIL } : {};
+    return kind === 'signUp' ? { verify: true, sent: true } : kind === 'signIn' || kind === 'confirmed' ? { email: args[0] } : kind === 'googleLogin' ? { email: DEMO_EMAIL } : {};
   }
   try { return await Live[kind](...args); }
   catch (e) { return { error: e.code || 'ERROR', message: e.message }; }
@@ -507,9 +507,26 @@ function Login({ S, note, intent, hasPin, reauth, onDone, onBrowse, onPin, onRet
     if (!d || !d.verify) return;
     setSentAt(d.sent ? Date.now() : 0);
     go('verify');
+    if (!d.sent) setErr('We couldn’t send the email just now. Wait a minute, then tap “Send the link again”.');
   };
-  // After the link in the email was opened: logs in again, so the server gets a fresh proof that the address is confirmed
-  const confirmed = async () => { const d = await run('form', 'signIn', addr, pw, TERMS_VERSION); if (d && d.verify) setErr('Your email isn’t confirmed yet. Open the link in the email, then try again.'); };
+  // No account opens before the link in the email was opened. The app notices by itself (also when the customer comes back
+  // from their email app); the button is there for when it doesn't.
+  const confirmed = async () => { const d = await run('form', 'confirmed', addr, pw, TERMS_VERSION); if (d && d.verify) setErr('Your email isn’t confirmed yet. Open the link in the email, then try again.'); };
+  const latest = useRef(); latest.current = { confirmed, busy };
+  useEffect(() => {
+    if (!LIVE || step !== 'verify' || cfg.test) return;
+    let on = true, asking = false;
+    const ask = async () => {
+      if (!on || asking || document.hidden || latest.current.busy) return;
+      asking = true;
+      const opened = await Live.linkOpened();
+      asking = false;
+      if (on && opened && !latest.current.busy) { on = false; latest.current.confirmed(); }   // once: after that the button is there
+    };
+    const t = setInterval(ask, 5000);
+    document.addEventListener('visibilitychange', ask); addEventListener('pgbx-resume', ask);
+    return () => { on = false; clearInterval(t); document.removeEventListener('visibilitychange', ask); removeEventListener('pgbx-resume', ask); };
+  }, [step, cfg.test]);
   const resend = async () => { if (await run('resend', 'resendVerification')) setSentAt(Date.now()); };
   const reset = async () => { setTried(true); if (!emailBad && await run('form', 'resetPassword', addr)) go('resetsent'); };
   const resendIn = Math.max(0, 60 - Math.floor((S.now - sentAt) / 1000));
@@ -566,7 +583,7 @@ function Login({ S, note, intent, hasPin, reauth, onDone, onBrowse, onPin, onRet
         <p class="tiny muted consent">By continuing you agree to PGBX’s <a href=${LEGAL + '/legal/terms'} target="_blank" rel="noopener">Terms of use</a> and <a href=${LEGAL + '/legal/privacy'} target="_blank" rel="noopener">Privacy policy</a>.</p>`
       : step === 'verify' ? html`
         <h2>Confirm your email</h2>
-        <p class="sub">Open the link we sent to <b>${addr}</b>, then come back here. If you can’t see the email, check your spam folder.</p>
+        <p class="sub">${sentAt ? 'Open the link we sent to' : 'Open the link in the email we send to'} <b>${addr}</b>, then come back here. You can log in only after that. If you can’t see the email, check your spam folder.</p>
         <form onSubmit=${form(confirmed)}>${errLine()}${mainBtn('I’ve confirmed my email', 'Checking')}</form>
         ${demoLine('no email was sent. Just continue.')}
         <div class="between" style="margin-top:8px">

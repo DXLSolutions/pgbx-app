@@ -7,7 +7,7 @@
 // session. The Firebase sign-in itself stays in memory only and is dropped once the PGBX session is open.
 import { initializeApp } from 'firebase/app';
 import { initializeAuth, inMemoryPersistence, browserPopupRedirectResolver, signInWithEmailAndPassword, createUserWithEmailAndPassword,
-  sendEmailVerification, sendPasswordResetEmail, signInWithPopup, signInWithCredential, GoogleAuthProvider, signOut } from 'firebase/auth';
+  sendEmailVerification, sendPasswordResetEmail, reload, signInWithPopup, signInWithCredential, GoogleAuthProvider, signOut } from 'firebase/auth';
 
 let auth = null;
 // Called when the login screen opens, so a tap on Google can open its window at once (browsers block late pop-ups)
@@ -48,18 +48,33 @@ const fail = e => {
 // The signed proof for the PGBX server, or { verify: true } while the email isn't confirmed yet
 const proof = async user => (user.emailVerified ? { token: await user.getIdToken() } : { verify: true });
 
+// sent: false lets the next screen say that the email didn't go out, and offer to send it again at once
+const sendLink = user => sendEmailVerification(user).then(() => true, e => { console.warn('Verification email', e && e.code); return false; });
+
 export async function signIn(email, password) {
-  try { return await proof((await signInWithEmailAndPassword(auth, email, password)).user); } catch (e) { throw fail(e); }
+  let user;
+  try { user = (await signInWithEmailAndPassword(auth, email, password)).user; if (user.emailVerified) return await proof(user); } catch (e) { throw fail(e); }
+  return { verify: true, sent: await sendLink(user) };            // not confirmed yet: no way in, but a fresh link
 }
 export async function signUp(email, password) {
   let user;
   try { user = (await createUserWithEmailAndPassword(auth, email, password)).user; } catch (e) { throw fail(e); }
-  // sent: false lets the next screen offer "Send the link again" at once
-  return { verify: true, sent: await sendEmailVerification(user).then(() => true, e => { console.warn('Verification email', e && e.code); return false; }) };
+  return { verify: true, sent: await sendLink(user) };
 }
 export async function resendVerification() {
   if (!auth.currentUser) { const e = new Error('Log in again to get a new link.'); e.code = 'FIREBASE'; throw e; }
   try { await sendEmailVerification(auth.currentUser); } catch (e) { throw fail(e); }
+}
+// Whether the link in the email was opened (asked every few seconds while the customer is on that screen)
+export async function linkOpened() {
+  const user = auth.currentUser;
+  if (!user) return false;
+  try { await reload(user); return user.emailVerified; } catch (e) { return false; }
+}
+// Logs in again after the link was opened: the server wants a fresh sign-in, and the old token still says "not confirmed"
+export async function confirmed(email, password) {
+  if (auth.currentUser && !(await linkOpened()) && auth.currentUser) return { verify: true };
+  try { return await proof((await signInWithEmailAndPassword(auth, email, password)).user); } catch (e) { throw fail(e); }
 }
 // Firebase may say that an address has no account; the app doesn't pass that on, so nobody can look people up
 export async function resetPassword(email) {

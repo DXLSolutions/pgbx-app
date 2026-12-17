@@ -83,6 +83,15 @@ test('an account from the mobile-number days isn’t handed to whoever has the c
   assert.equal(r.data.customer.isNew, true); assert.notEqual(r.data.customer.id, old);
 });
 
+test('a session of an account without a confirmed email is refused everywhere', async () => {
+  const r = await login({ sub: 'uid-s', email: 'session@example.com' });
+  const me = () => fetch(base + '/api/v1/me', { headers: { Authorization: 'Bearer ' + r.data.token } });
+  assert.equal((await me()).status, 200);
+  await db.query(`update customers set login_email = null where id = $1`, [r.data.customer.id]);   // as accounts from the mobile-number days
+  const no = await me();
+  assert.equal(no.status, 401); assert.equal((await no.json()).error, 'SESSION_EXPIRED');
+});
+
 test('a new Firebase login for the same email keeps the account but pauses selling and collecting', async () => {
   const first = await login({ sub: 'uid-a', email: 'moved@example.com' });
   const second = await login({ sub: 'uid-b', email: 'moved@example.com' });

@@ -76,6 +76,8 @@ async function openSession(proof, terms) {
 }
 export const signIn = async (email, password, terms) => openSession(testMode() ? { testEmail: email } : await viaFirebase(async m => asProof(await m.signIn(email, password))), terms);
 export const signUp = async (email, password) => (testMode() ? { verify: true, sent: true } : viaFirebase(m => m.signUp(email, password)));
+export const confirmed = async (email, password, terms) => openSession(testMode() ? { testEmail: email } : await viaFirebase(async m => asProof(await m.confirmed(email, password))), terms);
+export const linkOpened = async () => !testMode() && viaFirebase(m => m.linkOpened()).catch(() => false);
 export const resendVerification = async () => { if (!testMode()) await viaFirebase(m => m.resendVerification()); return {}; };
 export const resetPassword = async email => { if (!testMode()) await viaFirebase(m => m.resetPassword(email)); return {}; };
 export const googleLogin = async terms => openSession(testMode() ? { testEmail: 'google.customer@pgbx.test' }

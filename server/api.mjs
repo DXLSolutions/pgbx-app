@@ -203,6 +203,8 @@ async function customerFrom(ctx) {
     where s.token_hash = $1 and s.revoked_at is null and s.expires_at > now()`, [sec.hashToken(token)]);
   if (!s) fail(401, 'SESSION_EXPIRED', 'Your session has expired. Please log in again.');
   if (s.status !== 'active') fail(403, 'ACCOUNT_INACTIVE', MESSAGES.ACCOUNT_INACTIVE[1]);
+  // No account is open without a confirmed email. This also ends sessions from the mobile-number days.
+  if (!s.login_email) fail(401, 'SESSION_EXPIRED', 'Please log in with your email or Google account.');
   // A session with a PIN is usable only while unlocked; every request keeps it unlocked for a few more minutes.
   if (s.pin_hash && !ctx.allowLocked) {
     if (!s.unlocked_until || new Date(s.unlocked_until) < new Date()) fail(423, 'LOCKED', 'Enter your PIN to continue.');
