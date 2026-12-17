@@ -47,22 +47,40 @@ export const signedOut = e => e instanceof LiveError && (e.status === 401 || e.c
 export const isLocked = e => e instanceof LiveError && e.status === 423;
 
 // ---------- login ----------
-let siteKey = null;
-// otp.firebase: the code is sent and checked by Firebase (firebase-login.js, loaded only when needed)
-let fbConfig = null, fbModule = null;
-export async function config() { const c = await api('/config'); siteKey = c.turnstileSiteKey || null; fbConfig = (c.otp && c.otp.mode === 'firebase' && c.otp.firebase) || null; return c; }
-const firebase = () => (fbModule = fbModule || import(/* separate file, next to this script */ new URL('firebase-login.js', import.meta.url).href)
-  .catch(e => { fbModule = null; throw new LiveError(0, 'NETWORK', 'Can’t load the login service. Check your connection and try again.'); }));
+// The password or Google account is checked by Firebase (firebase-login.js, loaded only on the login screen); the PGBX
+// server gets its signed proof. In test mode (local development) any email works and nothing is sent.
+let siteKey = null, loginCfg = null, fbModule = null;
+export async function config() { const c = await api('/config'); siteKey = c.turnstileSiteKey || null; loginCfg = c.login || { mode: 'off' }; return c; }
+const nativeGoogle = () => window.PGBXNative && window.PGBXNative.google;
+// On the phone Google needs the app's own account picker (Android, once PGBX's Google client ID is set)
+export const googleReady = () => !!loginCfg && (loginCfg.mode === 'test' || (loginCfg.mode === 'firebase' && (!NATIVE || !!(nativeGoogle() && loginCfg.googleClientId))));
 // Firebase's own errors carry a message for the customer; a lost connection reads like any other
-const fbError = e => (e instanceof LiveError ? e : new LiveError(0, e.code === 'NETWORK' ? 'NETWORK' : 'FIREBASE', e.message));
-async function firebaseSend(phone) {
-  if (!fbConfig) await config();
-  try { await (await firebase()).sendCode(fbConfig, phone); } catch (e) { throw fbError(e); }
+const fbError = e => (e instanceof LiveError ? e : new LiveError(0, ['NETWORK', 'CANCELLED'].includes(e.code) ? e.code : 'FIREBASE', e.message));
+async function firebase() {
+  if (!loginCfg) await config();
+  fbModule = fbModule || import(/* separate file, next to this script */ new URL('firebase-login.js', import.meta.url).href)
+    .catch(() => { fbModule = null; throw new LiveError(0, 'NETWORK', 'Can’t load the login service. Check your connection and try again.'); });
+  const m = await fbModule; m.prepare(loginCfg.firebase); return m;
 }
-async function firebaseProof(code) {
-  try { return await (await firebase()).confirmCode(code); } catch (e) { throw fbError(e); }
+const viaFirebase = async fn => { try { return await fn(await firebase()); } catch (e) { throw fbError(e); } };
+export const warmLogin = () => { if (loginCfg && loginCfg.mode === 'firebase') firebase().catch(() => {}); };
+const testMode = () => !!loginCfg && loginCfg.mode === 'test';
+const asProof = r => (r.token ? { firebaseToken: r.token } : r);
+// Opens the PGBX session with Firebase's proof. Answers { email }, or { verify: true } while the email isn't confirmed.
+async function openSession(proof, terms) {
+  if (proof.verify) return proof;
+  const d = await api('/auth/login', { method: 'POST', body: { ...proof, device: deviceName(), cookie: !NATIVE, terms, turnstileToken: await humanCheck() } });
+  await keepToken(NATIVE ? d.token : null);
+  if (fbModule) fbModule.then(m => m.done(), () => {});
+  return { email: d.customer.email };
 }
-// Human check before a code is sent (Cloudflare Turnstile), only when PGBX has switched it on. Usually invisible;
+export const signIn = async (email, password, terms) => openSession(testMode() ? { testEmail: email } : await viaFirebase(async m => asProof(await m.signIn(email, password))), terms);
+export const signUp = async (email, password) => (testMode() ? { verify: true, sent: true } : viaFirebase(m => m.signUp(email, password)));
+export const resendVerification = async () => { if (!testMode()) await viaFirebase(m => m.resendVerification()); return {}; };
+export const resetPassword = async email => { if (!testMode()) await viaFirebase(m => m.resetPassword(email)); return {}; };
+export const googleLogin = async terms => openSession(testMode() ? { testEmail: 'google.customer@pgbx.test' }
+  : await viaFirebase(async m => asProof(await m.google(NATIVE ? await nativeGoogle()(loginCfg.googleClientId) : undefined))), terms);
+// Human check before a login (Cloudflare Turnstile), only when PGBX has switched it on. Usually invisible;
 // it shows a small checkbox only when Cloudflare is unsure.
 let tsScript = null;
 function humanCheck() {
@@ -84,19 +102,7 @@ function humanCheck() {
     catch (e) { end(undefined); }
   }), () => undefined);
 }
-export async function sendCode(phone, channel) {
-  const turnstileToken = await humanCheck();
-  const d = await api('/auth/otp/start', { method: 'POST', body: { phone, channel, turnstileToken } });   // the server's limits apply first
-  if (d.firebase) await firebaseSend(phone);
-  return d;
-}
 export const acceptTerms = version => api('/me/terms', { method: 'POST', body: { version } });
-export async function verifyCode(phone, code, terms) {
-  const firebaseToken = fbConfig ? await firebaseProof(code) : undefined;
-  const d = await api('/auth/otp/verify', { method: 'POST', body: { phone, code, firebaseToken, device: deviceName(), cookie: !NATIVE, terms } });
-  await keepToken(NATIVE ? d.token : null);
-  return d;
-}
 const pushToken = () => (window.PGBXNative && window.PGBXNative.push && window.PGBXNative.push.token) || undefined;
 // Ends the session on the server and stops this phone getting the account's notifications
 export async function logout() {
@@ -159,7 +165,7 @@ export async function loadAll() {
   const [me, orders, ledger, reds, notes, alerts, apprs, gifts, micro, chatList, sales] = names.map(n => p[n] || null);
   const redemptions = reds ? reds.redemptions.map(redemption) : null;
   const out = {
-    phone: me.profile.phone || '',
+    loginEmail: me.profile.email || '', phone: me.profile.phone || '',
     profile: { name: me.profile.name || '', cnic: me.profile.cnic || '', dob: me.profile.dob ? String(me.profile.dob).slice(0, 10) : '', email: me.profile.email || '', address: me.profile.address || '' },
     kyc: { status: KYC[me.kyc.status] || 'none', serverStatus: me.kyc.status, at: ts(me.kyc.at) },
     termsVersion: (me.terms && me.terms.version) || null,
@@ -267,17 +273,7 @@ export async function submitKyc(f) {
   const k = await api('/kyc', { method: 'POST', body: {} });
   return api(`/kyc/${k.check.id}/submit`, { method: 'POST', body: { cnic: f.cnic.replace(/\D/g, ''), name: f.name.trim(), dob: f.dob, expiry: f.expiry } });
 }
-export const saveProfile = f => api('/me', { method: 'PATCH', body: { name: f.name.trim(), ...(f.cnic ? { cnic: f.cnic } : {}), ...(f.dob ? { dob: f.dob } : {}), email: f.email || '', address: f.address || '' } });
-export async function phoneStart(phone) {   // the same human check as login
-  if (!fbConfig) await config().catch(() => {});      // a resumed session may not have loaded the login settings yet
-  const d = await api('/me/phone/start', { method: 'POST', body: { phone, turnstileToken: await humanCheck() } });
-  if (fbConfig) await firebaseSend(phone);
-  return d;
-}
-export async function phoneVerify(phone, code) {
-  const firebaseToken = fbConfig ? await firebaseProof(code) : undefined;
-  return api('/me/phone/verify', { method: 'POST', body: { phone, code, firebaseToken } });
-}
+export const saveProfile = f => api('/me', { method: 'PATCH', body: { name: f.name.trim(), ...(f.cnic ? { cnic: f.cnic } : {}), ...(f.dob ? { dob: f.dob } : {}), phone: f.phone || '', address: f.address || '' } });
 export const reserve = (pid, units, dealerId) => api('/redemptions', { method: 'POST', body: { productId: pid, units, dealerId } }).then(d => redemption(d.redemption));
 export const cancelRedemption = id => api(`/redemptions/${id}/cancel`, { method: 'POST', body: {} });
 export const saveNotifPrefs = p => api('/me/notifications', { method: 'PATCH', body: p });

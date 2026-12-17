@@ -1,73 +1,77 @@
-// Production build only: SMS login codes through Firebase Authentication (phone), used when the server says
-// otp.mode is 'firebase'. Bundled on its own (live/firebase-login.js, dist/firebase-login.js) and loaded only on the
-// login screen, so the rest of the app doesn't carry it.
+// Production build only: login with Firebase Authentication (email and password, or Google). Bundled on its own
+// (live/firebase-login.js, dist/firebase-login.js) and loaded only on the login screen, so the rest of the app
+// doesn't carry it.
 //
-// Firebase sends the SMS and checks the code. It proves the number with a signed ID token, which the app passes to
-// the PGBX server (/auth/otp/verify); the server checks the token and opens the PGBX session as for any login.
-// The check that the request comes from a person is Firebase's invisible reCAPTCHA (no Play Integrity device check).
+// Firebase keeps the passwords and sends the "confirm your email" and "reset your password" emails. Each login ends
+// with a signed ID token that the app passes to the PGBX server (/auth/login); the server checks it and opens the PGBX
+// session. The Firebase sign-in itself stays in memory only and is dropped once the PGBX session is open.
 import { initializeApp } from 'firebase/app';
-import { getAuth, RecaptchaVerifier, signInWithPhoneNumber, signOut } from 'firebase/auth';
+import { initializeAuth, inMemoryPersistence, browserPopupRedirectResolver, signInWithEmailAndPassword, createUserWithEmailAndPassword,
+  sendEmailVerification, sendPasswordResetEmail, signInWithPopup, signInWithCredential, GoogleAuthProvider, signOut } from 'firebase/auth';
 
-let auth = null, verifier = null, pending = null;
-
-// A reCAPTCHA answer can be used once, so every code request gets a fresh, invisible check in a new box
-// (logging out and in again, or asking for another code, would otherwise reuse a spent one)
-function setup(config) {
-  if (!auth) { auth = getAuth(initializeApp(config, 'pgbx')); auth.languageCode = 'en'; }
-  if (verifier) { try { verifier.clear(); } catch (e) { } verifier = null; }
-  const old = document.getElementById('pgbx-recaptcha'); if (old) old.remove();
-  const box = document.createElement('div'); box.id = 'pgbx-recaptcha'; document.body.appendChild(box);
-  verifier = new RecaptchaVerifier(auth, box, { size: 'invisible' });
+let auth = null;
+// Called when the login screen opens, so a tap on Google can open its window at once (browsers block late pop-ups)
+export function prepare(config) {
+  if (auth) return;
+  auth = initializeAuth(initializeApp(config, 'pgbx'), { persistence: inMemoryPersistence, popupRedirectResolver: browserPopupRedirectResolver });
+  auth.languageCode = 'en';
 }
 
+const WRONG = 'The email or password is incorrect. If you signed up with Google, use Continue with Google.';
+const OFF = 'This way of logging in isn’t available right now. Please try again later.';
 const MESSAGES = {
-  'auth/invalid-verification-code': 'That code is incorrect. Check the message and try again.',
-  'auth/code-expired': 'That code has expired. Request a new one.',
-  'auth/session-expired': 'That code has expired. Request a new one.',
+  'auth/invalid-credential': WRONG, 'auth/invalid-login-credentials': WRONG, 'auth/wrong-password': WRONG, 'auth/user-not-found': WRONG,
+  'auth/email-already-in-use': 'There’s already an account with this email. Log in instead, or use Continue with Google.',
+  'auth/account-exists-with-different-credential': 'There’s already an account with this email. Log in with your email and password.',
+  'auth/invalid-email': 'Enter a valid email address, for example name@example.com.',
+  'auth/missing-email': 'Enter your email address.',
+  'auth/weak-password': 'Choose a stronger password: at least 8 characters, with a letter and a number.',
+  'auth/password-does-not-meet-requirements': 'Choose a stronger password: at least 8 characters, with a letter and a number.',
+  'auth/user-disabled': 'This account isn’t active. Contact PGBX support.',
   'auth/too-many-requests': 'Too many attempts. Please wait a while and try again.',
-  'auth/quota-exceeded': 'Login codes are busy right now. Please try again later.',
-  'auth/invalid-phone-number': 'Enter a valid Pakistani mobile number, for example 300 1234567.',
-  'auth/captcha-check-failed': 'We couldn’t confirm you’re not a robot. Please try again.',
   'auth/network-request-failed': 'Can’t reach the login service. Check your connection and try again.',
-  'auth/operation-not-allowed': 'Login codes aren’t available right now. Please try again later.',
-  // Firebase's "unusual activity" block on a number after several codes in a short time; it lifts after a few hours
-  'auth/error-code:-39': 'Too many codes were requested for this number. Please try again in a few hours.',
-  'auth/invalid-app-credential': 'We couldn’t confirm you’re not a robot. Reload the page and try again.',
-  'auth/missing-app-credential': 'We couldn’t confirm you’re not a robot. Reload the page and try again.',
+  'auth/popup-blocked': 'Your browser blocked the Google window. Allow pop-ups for this site and try again.',
+  'auth/operation-not-allowed': OFF, 'auth/unauthorized-domain': OFF,
   'auth/web-storage-unsupported': 'This browser blocks what the login needs. Turn off private browsing or try another browser.',
   'auth/internal-error': 'The login service had a problem. Please try again in a minute.',
-  'auth/billing-not-enabled': 'Login codes aren’t available right now. Please try again later.',
-  'auth/missing-phone-number': 'Enter your mobile number.',
 };
+const CANCELLED = new Set(['auth/popup-closed-by-user', 'auth/cancelled-popup-request', 'auth/user-cancelled']);
 const fail = e => {
   const code = (e && e.code) || '';
   // An unexpected error shows Firebase's code, so a customer's screenshot tells support what happened
-  const err = new Error(MESSAGES[code] || `We couldn’t send or check the code. Please try again.${code ? ` (${code.replace(/^auth\//, '')})` : ''}`);
-  if (!MESSAGES[code]) console.warn('Firebase login error', code, e && e.message);
-  err.code = e && e.code === 'auth/network-request-failed' ? 'NETWORK' : 'FIREBASE';
-  err.firebaseCode = e && e.code;
+  const err = new Error(MESSAGES[code] || `We couldn’t log you in. Please try again.${code ? ` (${String(code).replace(/^auth\//, '')})` : ''}`);
+  if (!MESSAGES[code] && !CANCELLED.has(code)) console.warn('Firebase login error', code, e && e.message);
+  err.code = CANCELLED.has(code) ? 'CANCELLED' : code === 'auth/network-request-failed' ? 'NETWORK' : 'FIREBASE';
   return err;
 };
 
-// phone: national number without 0 or +92, e.g. 3001234567
-export async function sendCode(config, phone) {
-  setup(config);
-  try { pending = await signInWithPhoneNumber(auth, '+92' + phone, verifier); }
-  catch (e) {
-    try { verifier.clear(); } catch (x) { }                 // a fresh check for the next try
-    verifier = null;
-    throw fail(e);
-  }
-}
+// The signed proof for the PGBX server, or { verify: true } while the email isn't confirmed yet
+const proof = async user => (user.emailVerified ? { token: await user.getIdToken() } : { verify: true });
 
-// Returns the signed ID token for the server. The Firebase sign-in itself is not kept: PGBX keeps its own session.
-export async function confirmCode(code) {
-  if (!pending) { const e = new Error('Request a new code first.'); e.code = 'FIREBASE'; throw e; }
+export async function signIn(email, password) {
+  try { return await proof((await signInWithEmailAndPassword(auth, email, password)).user); } catch (e) { throw fail(e); }
+}
+export async function signUp(email, password) {
+  let user;
+  try { user = (await createUserWithEmailAndPassword(auth, email, password)).user; } catch (e) { throw fail(e); }
+  // sent: false lets the next screen offer "Send the link again" at once
+  return { verify: true, sent: await sendEmailVerification(user).then(() => true, e => { console.warn('Verification email', e && e.code); return false; }) };
+}
+export async function resendVerification() {
+  if (!auth.currentUser) { const e = new Error('Log in again to get a new link.'); e.code = 'FIREBASE'; throw e; }
+  try { await sendEmailVerification(auth.currentUser); } catch (e) { throw fail(e); }
+}
+// Firebase may say that an address has no account; the app doesn't pass that on, so nobody can look people up
+export async function resetPassword(email) {
+  try { await sendPasswordResetEmail(auth, email); } catch (e) { if (e.code !== 'auth/user-not-found') throw fail(e); }
+}
+// idToken: from the Android app's own Google account picker (Google doesn't allow its login page inside an app's web view)
+export async function google(idToken) {
   try {
-    const r = await pending.confirm(code);
-    const token = await r.user.getIdToken();
-    pending = null;
-    signOut(auth).catch(() => { });
-    return token;
+    if (idToken) return await proof((await signInWithCredential(auth, GoogleAuthProvider.credential(idToken))).user);
+    const provider = new GoogleAuthProvider();
+    provider.setCustomParameters({ prompt: 'select_account' });
+    return await proof((await signInWithPopup(auth, provider)).user);
   } catch (e) { throw fail(e); }
 }
+export const done = () => signOut(auth).catch(() => { });

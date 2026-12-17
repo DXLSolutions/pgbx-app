@@ -1,13 +1,13 @@
 // PGBX API v1. A thin layer over the database functions in supabase/migrations: it authenticates, applies abuse
 // limits, calls one SQL function per action and turns error codes into plain language. Deployed as api/v1.mjs.
 //
-//   Customers   Bearer token (native app) or HttpOnly cookie "pgbx_s" (web), created after an SMS code
+//   Customers   Bearer token (native app) or HttpOnly cookie "pgbx_s" (web), created after an email or Google login
 //   Staff       password + authenticator code (TOTP); cookie "pgbx_staff"; roles admin, ops, dealer
 //   Providers   signed webhooks (HMAC-SHA256)
 //   Scheduler   GET /cron/sweep (expiry, purge, push; Vercel Cron) with "Authorization: Bearer $CRON_SECRET"
 import { getDb } from './db.mjs';
 import * as sec from './security.mjs';
-import { otp, turnstile, payments, kyc, push, reviewLogin, firebaseConfig, verifyFirebaseToken } from './providers.mjs';
+import { login, turnstile, payments, kyc, push, firebaseConfig } from './providers.mjs';
 import { fetchLiveRates } from './rates.mjs';
 import { ALLOWED_ORIGIN } from '../api/_origin.mjs';
 
@@ -243,7 +243,8 @@ function sameOrigin(req) {
 const PUBLIC_SETTINGS = ['max_units_per_order', 'daily_limit_pkr', 'min_purchase_pkr', 'price_lock_seconds', 'rate_stale_seconds', 'redemption_valid_hours', 'redemption_fee_pkr', 'order_payment_minutes', 'micro_usd', 'micro_max_units', 'micro_min_sell_g', 'rate_chat_required', 'rate_confirm_minutes'];
 route('GET', '/config', {}, async ({ db }) => ({
   live: !!db,
-  otp: { mode: otp.mode, channels: otp.channels(), ...(otp.mode === 'firebase' ? { firebase: firebaseConfig() } : {}) },
+  login: { mode: login.mode, ...(login.mode === 'firebase' ? { firebase: firebaseConfig(), googleClientId: login.googleClientId } : {}) },
+  otp: { mode: 'retired', channels: ['sms'] },               // apps up to 1.0.3: lets them ask for a code and be told to update
   turnstileSiteKey: turnstile.siteKey,
   payments: { provider: payments.provider },
   kyc: { provider: kyc.provider },
@@ -286,51 +287,49 @@ route('GET', '/dealers', {}, async ({ db }) => {
   return { dealers: rows };
 });
 
-// ---------- customer login (FR-A1) ----------
-route('POST', '/auth/otp/start', {}, async ({ db, body, req }) => {
-  const phone = str(body.phone).replace(/\D/g, '').replace(/^92/, '').replace(/^0/, '');
-  if (!PK_MOBILE.test(phone)) fail(400, 'BAD_PHONE', 'Enter a valid Pakistani mobile number, for example 300 1234567.');
+// ---------- customer login (FR-A1): email and password, or Google ----------
+// Firebase checks the password or the Google account; the app sends its signed proof here. Test mode takes an email.
+route('POST', '/auth/login', {}, async ({ db, body, req, res }) => {
+  if (login.mode === 'off') fail(503, 'LOGIN_OFF', 'Login isn’t available right now. Please try again later.');
+  await limit(db, 'login-ip:' + clientIp(req), 600, 30, 'Too many attempts from this device. Try again later.');
   if (!(await turnstile.verify(body.turnstileToken, clientIp(req)))) fail(400, 'HUMAN_CHECK', 'Please complete the check that you’re not a robot.');
-  await limit(db, 'otp-send-30s:' + phone, 30, 1, 'Please wait a moment before requesting another code.');
-  await limit(db, 'otp-send-h:' + phone, 3600, 3, 'Too many codes sent to this number. Try again later.');
-  await limit(db, 'otp-send-ip:' + clientIp(req), 600, 5, 'Too many codes requested from this device. Try again later.');
-  const r = await otp.send(phone, body.channel === 'whatsapp' && otp.channels().includes('whatsapp') ? 'whatsapp' : 'sms');
-  return { ok: true, channel: r.channel, testMode: otp.mode === 'test', ...(r.firebase ? { firebase: true } : {}) };
-});
-
-route('POST', '/auth/otp/verify', {}, async ({ db, body, req, res }) => {
-  const phone = str(body.phone).replace(/\D/g, '').replace(/^92/, '').replace(/^0/, '');
-  const code = str(body.code).replace(/\D/g, '');
-  // Firebase mode: the app checked the code with Firebase and sends Firebase's signed proof of the number instead
-  const viaFirebase = otp.mode === 'firebase' && !reviewLogin(phone);
-  if (!PK_MOBILE.test(phone) || (!viaFirebase && code.length !== 6)) fail(400, 'BAD_CODE', 'Enter the 6-digit code you received.');
-  await limit(db, 'otp-check-ip:' + clientIp(req), 600, 20, 'Too many attempts from this device. Try again later.');
-  // Each attempt is counted before the code is checked (parallel guesses can't get past the limit), per number and
-  // address: someone else guessing can't lock the owner out. The SMS provider also limits attempts per code.
-  await limit(db, 'otp-try:' + phone + ':' + clientIp(req), 3600, 10, 'Too many wrong codes. Request a new code later.');
-  // The store-review number is checked here, not by the SMS provider, so it has its own small daily allowance
-  if (reviewLogin(phone)) await limit(db, 'review-try', 86400, 30, 'Too many attempts. Try again tomorrow.');
-  if (viaFirebase) {
-    const proven = await verifyFirebaseToken(str(body.firebaseToken, 4096), firebaseConfig().projectId);
-    if (proven !== phone) fail(400, 'WRONG_CODE', 'We couldn’t confirm that code. Request a new code and try again.');
-  } else if (!(await otp.check(phone, code))) fail(400, 'WRONG_CODE', 'That code is incorrect. Check the message and try again.');
-  let c = await db.one(`select * from customers where phone = $1`, [phone]);
-  const isNew = !c;
-  if (!c) c = await db.one(`insert into customers (phone) values ($1) returning *`, [phone]);
+  const who = await login.verify({ firebaseToken: str(body.firebaseToken, 4096), testEmail: str(body.testEmail, 200) });
+  if (!who) fail(400, 'LOGIN_FAILED', 'We couldn’t confirm your login. Please try again.');
+  // Without this, someone could open an account in another person's name by typing their address
+  if (!who.verified) fail(403, 'EMAIL_NOT_VERIFIED', 'Confirm your email first: open the link we sent you, then log in.');
+  let { c, isNew } = await customerForLogin(db, who);
   if (c.status !== 'active') fail(403, 'ACCOUNT_INACTIVE', MESSAGES.ACCOUNT_INACTIVE[1]);
+  if (c.auth_uid !== who.uid) {
+    // The same verified email on a new Firebase login (the old one was deleted): still this customer, but selling and
+    // collecting pause for a day, in case the mailbox changed hands
+    c = await db.one(`update customers set auth_uid = $2, identity_changed_at = now() where id = $1 returning *`, [c.id, who.uid]);
+    await audit(db, 'customer:' + c.id, 'login.relinked', 'customer', c.id, { provider: who.provider });
+  }
   const token = sec.newToken();
   const days = Number((await db.one(`select setting_int('session_days') as d`)).d);
   await db.query(`insert into sessions (token_hash, customer_id, device, expires_at) values ($1, $2, $3, now() + make_interval(days => $4::int))`,
     [sec.hashToken(token), c.id, str(body.device, 120) || null, days]);
   if (body.terms) await acceptTerms(db, c.id, str(body.terms, 20));   // the login screen says continuing accepts them
-  await audit(db, 'customer:' + c.id, isNew ? 'account.created' : 'login', 'customer', c.id, { ip: clientIp(req), ...(reviewLogin(phone) ? { storeReview: true } : {}) });
+  await audit(db, 'customer:' + c.id, isNew ? 'account.created' : 'login', 'customer', c.id, { ip: clientIp(req), provider: who.provider });
   if (!isNew) await db.query(`select notify_customer($1, 'security', 'New login', $2, null, true)`, [c.id, `Your account was opened on ${str(body.device, 60) || 'a device'}. If this wasn’t you, contact PGBX.`]);
   // Web: the session lives only in the HttpOnly cookie, so page scripts never see it. Native apps ask for the token
   // (cookie: false) and keep it in the phone's secure storage.
-  if (body.cookie === false) return { token, customer: { id: c.id, isNew } };
+  const out = { customer: { id: c.id, isNew, email: c.login_email } };
+  if (body.cookie === false) return { token, ...out };
   setCookie(res, 'pgbx_s', token, days * 86400);
-  return { customer: { id: c.id, isNew } };
+  return out;
 });
+async function customerForLogin(db, who) {
+  const find = async () => (await db.one(`select * from customers where auth_uid = $1`, [who.uid])) || db.one(`select * from customers where login_email = $1`, [who.email]);
+  const c = await find();
+  if (c) return { c, isNew: false };
+  try { return { c: await db.one(`insert into customers (auth_uid, login_email, email, name) values ($1, $2, $2, $3) returning *`, [who.uid, who.email, who.name.length >= 3 ? who.name : null]), isNew: true }; }
+  catch (e) { if (e.code !== '23505') throw e; }              // a second tap got there first
+  return { c: await find(), isNew: false };
+}
+// Apps up to 1.0.3 logged in with a mobile number
+const updateApp = () => fail(410, 'UPDATE_REQUIRED', 'Please update the PGBX app. You now log in with your email or Google account.');
+for (const p of ['/auth/otp/start', '/auth/otp/verify', '/me/phone/start', '/me/phone/verify']) route('POST', p, {}, updateApp);
 
 // ---------- the app PIN (checked here, never stored on the phone) ----------
 const SERVER_WEAK_PINS = new Set(['0000', '1111', '2222', '3333', '4444', '5555', '6666', '7777', '8888', '9999', '1234', '4321', '0123', '9876', '1212', '2580']);
@@ -356,7 +355,7 @@ async function pinAttempt(db, customer) {
     where token_hash = $1 and revoked_at is null and pin_fails < 5 and (pin_wait_until is null or pin_wait_until <= now()) returning pin_fails, pin_wait_until`, [customer.token_hash]);
   if (r) return r.pin_fails;
   const now = await db.one(`select pin_fails, pin_wait_until, revoked_at from sessions where token_hash = $1`, [customer.token_hash]);
-  if (!now || now.revoked_at || now.pin_fails >= 5) fail(401, 'PIN_LOCKED_OUT', '5 wrong PINs. For your security, log in again with your mobile number, then choose a new PIN.');
+  if (!now || now.revoked_at || now.pin_fails >= 5) fail(401, 'PIN_LOCKED_OUT', '5 wrong PINs. For your security, log in again, then choose a new PIN.');
   fail(429, 'PIN_WAIT', 'Too many wrong PINs. Try again in a few seconds.', { retryIn: Math.max(1, Math.ceil((new Date(now.pin_wait_until) - Date.now()) / 1000)) });
 }
 async function wrongPin(db, customer, fails) {
@@ -365,7 +364,7 @@ async function wrongPin(db, customer, fails) {
     await db.query(`update sessions set revoked_at = coalesce(revoked_at, now()) where token_hash = $1`, [customer.token_hash]);   // never clears a revocation
     await audit(db, 'customer:' + customer.id, 'pin.locked_out', 'customer', customer.id, {});
     await db.query(`select notify_customer($1, 'security', 'Session ended after wrong PINs', '5 wrong PIN attempts on a device. If this wasn’t you, contact PGBX.', null, true)`, [customer.id]);
-    fail(401, 'PIN_LOCKED_OUT', '5 wrong PINs. For your security, log in again with your mobile number, then choose a new PIN.');
+    fail(401, 'PIN_LOCKED_OUT', '5 wrong PINs. For your security, log in again, then choose a new PIN.');
   }
   fail(400, 'WRONG_PIN', `Wrong PIN. ${5 - r.pin_fails} attempt${5 - r.pin_fails === 1 ? '' : 's'} left before you need to log in again.`, { fails: r.pin_fails, waitSeconds: r.pin_fails === 3 ? 30 : 0 });
 }
@@ -414,7 +413,7 @@ async function walletOf(db, customerId) {
 route('GET', '/me', { auth: 'customer' }, async ({ db, customer }) => {
   const c = customer;
   return {
-    profile: { id: c.id, phone: c.phone, name: c.name, cnic: c.cnic, dob: c.dob, email: c.email, address: c.address },
+    profile: { id: c.id, phone: c.phone, name: c.name, cnic: c.cnic, dob: c.dob, email: c.login_email || c.email, address: c.address },
     kyc: { status: c.kyc_status, at: c.kyc_at },
     notifPrefs: { push: c.notif_prefs?.push !== false, alerts: c.notif_prefs?.alerts !== false },
     terms: { version: c.terms_version || null, at: c.terms_accepted_at || null },
@@ -453,7 +452,8 @@ route('PATCH', '/me', { auth: 'customer' }, async ({ db, customer, body }) => {
   if ('name' in body) { f.name = str(body.name, 100); if (f.name.length < 3) fail(400, 'BAD_NAME', 'Enter your full name.'); }
   if ('cnic' in body) { f.cnic = str(body.cnic).replace(/\D/g, ''); if (f.cnic.length !== 13) fail(400, 'BAD_CNIC', 'Enter all 13 digits of your CNIC.'); f.cnic = `${f.cnic.slice(0, 5)}-${f.cnic.slice(5, 12)}-${f.cnic.slice(12)}`; }
   if ('dob' in body) { f.dob = str(body.dob, 10); const d = isoDate(f.dob); if (!d) fail(400, 'BAD_DOB', 'Enter your date of birth as on your CNIC.'); const age = ageOn(d); if (!(age >= 18 && age < 120)) fail(400, 'BAD_DOB', 'You must be 18 or older.'); }
-  if ('email' in body) { f.email = str(body.email, 200) || null; if (f.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(f.email)) fail(400, 'BAD_EMAIL', 'Enter a valid email address, for example name@example.com.'); }
+  // The email is the login, so it isn't edited here. The mobile number is only how PGBX can call the customer.
+  if ('phone' in body) { f.phone = cleanPhone(body.phone) || null; if (f.phone && !PK_MOBILE.test(f.phone)) fail(400, 'BAD_PHONE', 'Enter a valid Pakistani mobile number, for example 300 1234567.'); }
   if ('address' in body) f.address = str(body.address, 300) || null;
   const keys = Object.keys(f);
   if (!keys.length) return { ok: true };
@@ -462,6 +462,9 @@ route('PATCH', '/me', { auth: 'customer' }, async ({ db, customer, body }) => {
   // verification means verifying again (the guard in the update makes this safe against a parallel request).
   if (idChanged && ['pending', 'review'].includes(customer.kyc_status)) fail(409, 'KYC_IN_PROGRESS', 'Your identity check is in progress. You can change your name, CNIC or date of birth once it’s finished.');
   const sets = keys.map((k, i) => `${k} = $${i + 2}`);
+  // PGBX may call this number to check a request, so replacing it pauses selling and collecting for 24 hours
+  const newPhone = 'phone' in f && !!customer.phone && f.phone !== customer.phone;
+  if (newPhone) sets.push('phone_changed_at = now()');
   if (idChanged) sets.push(`kyc_status = case when kyc_status = 'verified' then 'reverify' else kyc_status end`);
   const u = await db.one(`update customers set ${sets.join(', ')} where id = $1 and ($${keys.length + 2} = false or kyc_status not in ('pending', 'review')) returning kyc_status`,
     [customer.id, ...keys.map(k => f[k]), idChanged]);
@@ -470,47 +473,9 @@ route('PATCH', '/me', { auth: 'customer' }, async ({ db, customer, body }) => {
   // A verified identity that changes: active collections are cancelled, the customer is told, and selling and
   // collecting pause for 24 hours (someone with the phone can't turn the account into theirs)
   if (reverify) await db.one(`select fn_identity_changed($1) n`, [customer.id]);
+  if (newPhone) await db.query(`select notify_customer($1, 'security', 'Mobile number changed', 'Your contact number was changed. For your security, selling gold and collecting bars pause for 24 hours. If this wasn’t you, contact PGBX at once.', null, true)`, [customer.id]);
   await audit(db, 'customer:' + customer.id, 'profile.updated', 'customer', customer.id, { fields: keys, reverify });
   return { ok: true, reverify };
-});
-
-// Changing the number needs a login from the last 10 minutes (proof of the current number), so a borrowed or stolen
-// session can't take the account over. Sales and collections pause for 24 hours afterwards.
-const RECENT_LOGIN_MIN = 10;
-async function requireRecentLogin(db, customer) {
-  const s = await db.one(`select created_at > now() - make_interval(mins => $2) as recent from sessions where token_hash = $1`, [customer.token_hash, RECENT_LOGIN_MIN]);
-  if (!s || !s.recent) fail(403, 'REAUTH_REQUIRED', 'For your security, log in again with your current number, then change it.');
-}
-route('POST', '/me/phone/start', { auth: 'customer' }, async ({ db, customer, body, req }) => {
-  const phone = str(body.phone).replace(/\D/g, '').replace(/^92/, '').replace(/^0/, '');
-  if (!PK_MOBILE.test(phone)) fail(400, 'BAD_PHONE', 'Enter a valid Pakistani mobile number, for example 300 1234567.');
-  await requireRecentLogin(db, customer);
-  if (!(await turnstile.verify(body.turnstileToken, clientIp(req)))) fail(400, 'HUMAN_CHECK', 'Please complete the check that you’re not a robot.');
-  await limit(db, 'phone-change:' + customer.id, 3600, 3, 'Too many attempts. Try again later.');   // before the lookup, so numbers can't be probed
-  if (await db.one(`select 1 from customers where phone = $1`, [phone])) fail(409, 'PHONE_IN_USE', 'That number is already used by another PGBX account.');
-  await limit(db, 'otp-send-30s:' + phone, 30, 1, 'Please wait a moment before requesting another code.');
-  await limit(db, 'otp-send-h:' + phone, 3600, 3, 'Too many codes sent to this number. Try again later.');
-  await limit(db, 'otp-send-ip:' + clientIp(req), 600, 5, 'Too many codes requested from this device. Try again later.');
-  await otp.send(phone, 'sms');
-  return { ok: true };
-});
-route('POST', '/me/phone/verify', { auth: 'customer' }, async ({ db, customer, body }) => {
-  const phone = str(body.phone).replace(/\D/g, '').replace(/^92/, '').replace(/^0/, '');
-  const code = str(body.code).replace(/\D/g, '');
-  const viaFirebase = otp.mode === 'firebase';
-  if (!PK_MOBILE.test(phone) || (!viaFirebase && code.length !== 6)) fail(400, 'BAD_CODE', 'Enter the 6-digit code you received.');
-  await requireRecentLogin(db, customer);
-  await limit(db, 'phone-check:' + customer.id, 3600, 10, 'Too many wrong codes. Try again later.');
-  if (viaFirebase) {
-    if ((await verifyFirebaseToken(str(body.firebaseToken, 4096), firebaseConfig().projectId)) !== phone) fail(400, 'WRONG_CODE', 'We couldn’t confirm that code. Request a new code and try again.');
-  } else if (!(await otp.check(phone, code))) fail(400, 'WRONG_CODE', 'That code is incorrect. Check the SMS and try again.');
-  try { await db.query(`update customers set phone = $2, phone_changed_at = now() where id = $1`, [customer.id, phone]); }
-  catch (e) { if (e.code === '23505') fail(409, 'PHONE_IN_USE', 'That number is already used by another PGBX account.'); throw e; }
-  // Other devices signed in to this account are signed out; this one stays signed in.
-  await db.query(`update sessions set revoked_at = now() where customer_id = $1 and token_hash <> $2 and revoked_at is null`, [customer.id, customer.token_hash]);
-  await audit(db, 'customer:' + customer.id, 'phone.changed', 'customer', customer.id, {});
-  await db.query(`select notify_customer($1, 'security', 'Mobile number changed', $2, null, true)`, [customer.id, `Your account now uses +92 ${phone.slice(0, 3)} ${phone.slice(3)}. For your security, selling gold and collecting bars pause for 24 hours. If this wasn’t you, contact PGBX at once.`]);
-  return { ok: true };
 });
 
 route('POST', '/devices/push', { auth: 'customer' }, async ({ db, customer, body }) => {
@@ -1054,14 +1019,14 @@ route('GET', '/support/counts', support, async ({ db }) => db.one(`select
 route('GET', '/support/chats', support, async ({ db, query }) => {
   const status = { active: ['open', 'confirmed'], completed: ['completed'], closed: ['closed'] }[query.status] || ['open', 'confirmed'];
   const q = str(query.q, 60);
-  const where = `c.status = any($1::text[]) and ($2 = '' or c.ref ilike '%' || $2 || '%' or u.name ilike '%' || $2 || '%' or u.phone like '%' || $2 || '%')`;
-  const rows = await db.query(`select c.*, u.name as customer_name, u.phone as customer_phone, u.kyc_status, st.name as assigned_name,
+  const where = `c.status = any($1::text[]) and ($2 = '' or c.ref ilike '%' || $2 || '%' or u.name ilike '%' || $2 || '%' or u.phone like '%' || $2 || '%' or u.login_email ilike '%' || $2 || '%')`;
+  const rows = await db.query(`select c.*, u.name as customer_name, u.phone as customer_phone, u.login_email as customer_email, u.kyc_status, st.name as assigned_name,
       (c.last_customer_at > coalesce(c.staff_read_at, 'epoch')) as waiting,
       (select body from chat_messages m where m.chat_id = c.id order by m.id desc limit 1) as last_body
     from rate_chats c join customers u on u.id = c.customer_id left join staff st on st.id = c.assigned_to where ${where}
     order by (c.last_customer_at > coalesce(c.staff_read_at, 'epoch')) desc, c.last_message_at desc limit 200`, [status, q]);
   const total = (await db.one(`select count(*)::int n from rate_chats c join customers u on u.id = c.customer_id where ${where}`, [status, q])).n;
-  return { chats: rows.map(c => ({ ...chatDto(c), customer: { id: c.customer_id, name: c.customer_name, phone: c.customer_phone, kyc_status: c.kyc_status },
+  return { chats: rows.map(c => ({ ...chatDto(c), customer: { id: c.customer_id, name: c.customer_name, phone: c.customer_phone, login_email: c.customer_email, kyc_status: c.kyc_status },
     waiting: c.waiting, assigned_to: c.assigned_name || null })), total };
 });
 route('GET', '/support/chats/:id', support, async ({ db, staff, params, query, fetchRates }) => {
@@ -1075,7 +1040,7 @@ route('GET', '/support/chats/:id', support, async ({ db, staff, params, query, f
   if (after) return { chat: chatDto(c), messages, confirmation: confDto(await db.one(CONF_SQL, [c.id])) };
   // first open: the customer's context, and the opening is recorded (staff looking at a customer's details)
   await audit(db, 'staff:' + staff.id, 'chat.viewed', 'chat', c.ref, {});
-  const u = await db.one(`select id, name, phone, kyc_status, status, created_at from customers where id = $1`, [c.customer_id]);
+  const u = await db.one(`select id, name, phone, login_email, kyc_status, status, created_at from customers where id = $1`, [c.customer_id]);
   const holdings = await db.query(`select product_id, units from v_holdings where customer_id = $1 and units > 0 order by product_id`, [c.customer_id]);
   const micro = Number((await db.one(`select micro_grams($1)::float8 as g`, [c.customer_id])).g);
   const spent = Number((await db.one(`select spent_today($1) as s`, [c.customer_id])).s);
@@ -1112,9 +1077,21 @@ route('POST', '/support/chats/:id/close', support, async ({ db, staff, params, b
 // ---------- closing the account ----------
 route('POST', '/account/close', { auth: 'customer' }, async ({ db, customer, res }) => {
   const r = (await db.one(`select fn_close_account($1) as r`, [customer.id])).r;
-  if (r.closed) setCookie(res, 'pgbx_s', '', 0);
+  if (r.closed) { setCookie(res, 'pgbx_s', '', 0); await removeClosedLogins(db, customer.id).catch(() => {}); }
   return r;
 });
+// Deletes the Firebase logins of closed accounts. One that fails (Firebase unreachable) is tried again by the daily sweep.
+async function removeClosedLogins(db, customerId = null) {
+  const rows = await db.query(`select id, closed_auth_uid uid, exists (select 1 from customers o where o.auth_uid = c.closed_auth_uid) as in_use
+    from customers c where closed_auth_uid is not null and ($1::uuid is null or id = $1) limit 100`, [customerId]);
+  let removed = 0;
+  for (const r of rows) {
+    // logged in again before the login was deleted: it belongs to their new account now
+    const gone = r.in_use || await login.remove(r.uid).catch(() => false);
+    if (gone) { await db.query(`update customers set closed_auth_uid = null where id = $1`, [r.id]); removed++; }
+  }
+  return { removed, waiting: rows.length - removed };
+}
 
 // ---------- staff sign-in (password + authenticator code) ----------
 route('POST', '/staff/login', {}, async ({ db, body, req, res }) => {
@@ -1301,13 +1278,13 @@ route('PUT', '/admin/dealers/:id/stock', ops, async ({ db, staff, params, body }
 
 route('GET', '/admin/customers', ops, async ({ db, query, staff }) => {
   const q = str(query.q || '', 60);
-  const where = `$1 = '' or phone like '%' || $1 || '%' or lower(name) like '%' || lower($1) || '%' or replace(cnic, '-', '') like '%' || replace($1, '-', '') || '%'`;
-  const rows = await db.query(`select id, phone, name, cnic, kyc_status, status, created_at from customers where ${where} order by created_at desc limit 50`, [q]);
+  const where = `$1 = '' or phone like '%' || $1 || '%' or lower(name) like '%' || lower($1) || '%' or login_email like '%' || lower($1) || '%' or replace(cnic, '-', '') like '%' || replace($1, '-', '') || '%'`;
+  const rows = await db.query(`select id, phone, login_email, name, cnic, kyc_status, status, created_at from customers where ${where} order by created_at desc limit 50`, [q]);
   if (q) await audit(db, 'staff:' + staff.id, 'customer.searched', 'customer', null, { q: sec.hashToken('search:' + q).slice(0, 16), kind: /^\d+$/.test(q.replace(/\D/g, '')) && q.replace(/\D/g, '').length >= 7 ? 'number' : 'name', results: rows.length });   // who searched, never the searched CNIC or number itself   // who searched personal data
   return { customers: rows, total: (await db.one(`select count(*)::int n from customers where ${where}`, [q])).n };
 });
 route('GET', '/admin/customers/:id', ops, async ({ db, params, staff }) => {
-  const c = await db.one(`select id, phone, closed_phone, name, cnic, dob, email, address, kyc_status, kyc_at, status, created_at, closed_at from customers where id = $1`, [params.id]);
+  const c = await db.one(`select id, phone, closed_phone, login_email, closed_email, name, cnic, dob, email, address, kyc_status, kyc_at, status, created_at, closed_at from customers where id = $1`, [params.id]);
   if (!c) fail(404, 'NOT_FOUND', 'Customer not found.');
   await audit(db, 'staff:' + staff.id, 'customer.viewed', 'customer', params.id, {});   // who looked at personal data
   return {
@@ -1333,7 +1310,7 @@ route('GET', '/admin/kyc', ops, async ({ db, query, staff }) => {
   const status = ['review', 'submitted', 'failed', 'passed'].includes(query.status) ? query.status : 'review';
   const open = ['review', 'submitted'].includes(status);
   // The identity shown is the one submitted with the check (what a reviewer approves), not the current profile
-  return { checks: await db.query(`select k.id, k.customer_id, coalesce(k.data ->> 'name', c.name) as name, coalesce(k.data ->> 'cnic', c.cnic) as cnic, k.data ->> 'dob' as dob, c.phone,
+  return { checks: await db.query(`select k.id, k.customer_id, coalesce(k.data ->> 'name', c.name) as name, coalesce(k.data ->> 'cnic', c.cnic) as cnic, k.data ->> 'dob' as dob, c.phone, c.login_email,
       k.provider, k.status, k.reason, k.created_at from kyc_checks k join customers c on c.id = k.customer_id where k.status = $1 order by ${open ? 'k.created_at' : 'k.decided_at desc nulls last'} limit 200`, [status]),
     total: (await db.one(`select count(*)::int n from kyc_checks where status = $1`, [status])).n };
 });
@@ -1363,7 +1340,7 @@ route('POST', '/admin/kyc/:id/decide', ops, async ({ db, staff, params, body }) 
 route('GET', '/admin/orders', ops, async ({ db, query, staff }) => {
   await auditListOnce(db, staff, 'orders');
   const status = ['flagged', 'pending_payment', 'credited', 'refunded', 'failed', 'expired'].includes(query.status) ? query.status : 'flagged';
-  return { orders: await db.query(`select o.id, o.receipt_no, o.status, o.total_pkr, o.note, o.created_at, o.paid_at, c.name, c.phone from orders o join customers c on c.id = o.customer_id where o.status = $1 order by o.created_at desc limit 200`, [status]),
+  return { orders: await db.query(`select o.id, o.receipt_no, o.status, o.total_pkr, o.note, o.created_at, o.paid_at, c.name, c.phone, c.login_email from orders o join customers c on c.id = o.customer_id where o.status = $1 order by o.created_at desc limit 200`, [status]),
     total: (await db.one(`select count(*)::int n from orders where status = $1`, [status])).n };
 });
 route('POST', '/admin/orders/:id/resolve', ops, async ({ db, staff, params, body }) =>
@@ -1384,7 +1361,7 @@ route('POST', '/admin/vault', ops, async ({ db, staff, body }) => {
 route('GET', '/admin/support', ops, async ({ db, query, staff }) => {
   await auditListOnce(db, staff, 'support');
   const status = query.status === 'closed' ? 'closed' : 'open';
-  return { requests: await db.query(`select s.id, s.topic, s.body, s.status, s.created_at, s.closed_at, s.closed_by, c.id as customer_id, c.name, c.phone
+  return { requests: await db.query(`select s.id, s.topic, s.body, s.status, s.created_at, s.closed_at, s.closed_by, c.id as customer_id, c.name, c.phone, c.login_email
     from support_requests s left join customers c on c.id = s.customer_id where s.status = $1 order by s.created_at desc limit 200`, [status]),
     total: (await db.one(`select count(*)::int n from support_requests where status = $1`, [status])).n };
 });
@@ -1458,7 +1435,7 @@ route('GET', '/admin/micro/lots/:ref', ops, async ({ db, params, query }) => {
   const l = await db.one(`select * from tola_lots where ref = $1`, [params.ref.toUpperCase()]);
   if (!l) fail(404, 'NOT_FOUND', 'No lot with that ID.');
   const page = Math.max(0, int(query.page) || 0);
-  const rows = await db.query(`select t.ref, t.side, t.amount_pkr, t.price_gram::float8 price_gram, t.created_at, a.grams::float8 grams, t.grams::float8 txn_grams, c.name, c.phone
+  const rows = await db.query(`select t.ref, t.side, t.amount_pkr, t.price_gram::float8 price_gram, t.created_at, a.grams::float8 grams, t.grams::float8 txn_grams, c.name, c.phone, c.login_email
     from lot_allocations a join micro_txns t on t.id = a.txn_id join customers c on c.id = t.customer_id where a.lot_id = $1 order by t.credited_at nulls last, t.created_at, t.ref limit 500 offset $2`, [l.id, page * 500]);
   const n = (await db.one(`select count(*)::int n from lot_allocations where lot_id = $1`, [l.id])).n;
   return { lot: { ...lotDto(l), transactions: n }, transactions: rows, page, pages: Math.ceil(n / 500) };
@@ -1476,10 +1453,10 @@ route('GET', '/admin/micro/find', ops, async ({ db, query }) => {
   if (ref.length < 6) fail(400, 'BAD_REF', 'Enter a transaction or lot ID.');
   const lot = await db.one(`select * from tola_lots where ref = $1`, [ref]);
   if (lot) return { lot: lotDto(lot) };
-  const t = await db.one(`select t.*, o.ref as order_ref, c.name, c.phone, c.id as cid, ${lotsOf} as lots from micro_txns t left join micro_orders o on o.id = t.order_id join customers c on c.id = t.customer_id where t.ref = $1`, [ref]);
-  if (t) return { transaction: { ...microTxnDto(t), payout_to: t.payout_to, customer: { id: t.cid, name: t.name, phone: t.phone } } };
-  const o = await db.one(`select o.*, c.name, c.phone from micro_orders o join customers c on c.id = o.customer_id where o.ref = $1`, [ref]);
-  if (o) return { order: { ref: o.ref, units: o.units, total_pkr: o.total_pkr, status: o.status, note: o.note, payment_ref: o.payment_ref, created_at: o.created_at, customer: { id: o.customer_id, name: o.name, phone: o.phone },
+  const t = await db.one(`select t.*, o.ref as order_ref, c.name, c.phone, c.login_email, c.id as cid, ${lotsOf} as lots from micro_txns t left join micro_orders o on o.id = t.order_id join customers c on c.id = t.customer_id where t.ref = $1`, [ref]);
+  if (t) return { transaction: { ...microTxnDto(t), payout_to: t.payout_to, customer: { id: t.cid, name: t.name, phone: t.phone, login_email: t.login_email } } };
+  const o = await db.one(`select o.*, c.name, c.phone, c.login_email from micro_orders o join customers c on c.id = o.customer_id where o.ref = $1`, [ref]);
+  if (o) return { order: { ref: o.ref, units: o.units, total_pkr: o.total_pkr, status: o.status, note: o.note, payment_ref: o.payment_ref, created_at: o.created_at, customer: { id: o.customer_id, name: o.name, phone: o.phone, login_email: o.login_email },
     transactions: (await db.query(`select t.ref from micro_txns t where order_id = $1 order by t.ref`, [o.id])).map(r => r.ref) } };
   fail(404, 'NOT_FOUND', 'No transaction, order or lot with that ID.');
 });
@@ -1488,7 +1465,7 @@ route('POST', '/admin/micro/lots/:id/settle', ops, async ({ db, staff, params, b
 route('GET', '/admin/micro/payouts', ops, async ({ db, query, staff }) => {
   await auditListOnce(db, staff, 'micro_payouts');
   const status = query.status === 'paid_out' ? 'paid_out' : 'pending_payout';
-  const rows = await db.query(`select t.id, t.ref, t.amount_pkr, t.grams::float8 grams, t.payout_to, t.payout_ref, t.paid_out_at, t.created_at, c.name, c.phone, c.id as customer_id,
+  const rows = await db.query(`select t.id, t.ref, t.amount_pkr, t.grams::float8 grams, t.payout_to, t.payout_ref, t.paid_out_at, t.created_at, c.name, c.phone, c.login_email, c.id as customer_id,
       exists (select 1 from service_payments sp join micro_orders m on m.id = sp.entity_id where sp.kind = 'micro' and m.customer_id = c.id and sp.provider = 'sandbox') as sandbox
     from micro_txns t join customers c on c.id = t.customer_id where t.side = 'sell' and t.status = $1
     order by ${status === 'pending_payout' ? 't.created_at' : 't.paid_out_at desc'} limit 300`, [status]);   // to send: oldest first; sent: newest first
@@ -1506,11 +1483,11 @@ route('GET', '/admin/bar-sales', ops, async ({ db, query, staff }) => {
   await auditListOnce(db, staff, 'bar_sales');
   const status = query.status === 'paid_out' ? 'paid_out' : 'pending_payout';
   // sandbox: the customer's bars were bought with test payments, so nothing real is owed; paid_out_by shows the staff member's name
-  const rows = await db.query(`select b.*, c.name, c.phone, s.name as paid_by_name,
+  const rows = await db.query(`select b.*, c.name, c.phone, c.login_email, s.name as paid_by_name,
       exists (select 1 from payments p join orders o on o.id = p.order_id where o.customer_id = b.customer_id and p.provider = 'sandbox') as sandbox
     from bar_sales b join customers c on c.id = b.customer_id left join staff s on 'staff:' || s.id = b.paid_out_by where b.status = $1
     order by ${status === 'pending_payout' ? 'b.created_at' : 'b.paid_out_at desc'} limit 300`, [status]);
-  return { sales: rows.map(({ paid_by_name, ...b }) => ({ ...b, paid_out_by: paid_by_name || undefined, customer: { id: b.customer_id, name: b.name, phone: b.phone } })),
+  return { sales: rows.map(({ paid_by_name, ...b }) => ({ ...b, paid_out_by: paid_by_name || undefined, customer: { id: b.customer_id, name: b.name, phone: b.phone, login_email: b.login_email } })),
     total: (await db.one(`select count(*)::int n from bar_sales where status = $1`, [status])).n };
 });
 route('POST', '/admin/bar-sales/:id', ops, async ({ db, staff, params, body }) => {
@@ -1522,7 +1499,7 @@ route('POST', '/admin/bar-sales/:id', ops, async ({ db, staff, params, body }) =
 route('GET', '/admin/refunds', ops, async ({ db, query, staff }) => {
   await auditListOnce(db, staff, 'refunds');
   const status = query.status === 'refunded' ? 'refunded' : 'due';
-  const rows = await db.query(`select r.*, c.name, c.phone from refunds r left join customers c on c.id = r.customer_id where r.status = $1
+  const rows = await db.query(`select r.*, c.name, c.phone, c.login_email from refunds r left join customers c on c.id = r.customer_id where r.status = $1
     order by ${status === 'due' ? 'r.created_at' : 'r.refunded_at desc'} limit 200`, [status]);
   const total = (await db.one(`select count(*)::int n from refunds where status = $1`, [status])).n;
   return { refunds: rows, total };
@@ -1590,6 +1567,7 @@ route('GET', '/cron/sweep', { webhook: true }, async ({ db, req, fetchRates }) =
     expired_micro: (await db.one(`select fn_expire_micro() n`)).n,
     purged_customers: (await db.one(`select fn_purge_closed() n`)).n,
     housekeeping: (await db.one(`select fn_housekeeping() r`)).r,
+    closed_logins: await removeClosedLogins(db),
   };
   await ensureRates(db, fetchRates).catch(() => {});
   r.pushed = await sendPendingPush(db);
@@ -1619,7 +1597,7 @@ async function sendPendingPush(db) {
 // The production deployment refuses to run with test providers (code 123456, sandbox payments or identity checks),
 // unless ALLOW_SANDBOX=1 is set on purpose for a demo or staging project.
 const sandboxBlocked = () => process.env.VERCEL_ENV === 'production' && process.env.ALLOW_SANDBOX !== '1'
-  && (payments.sandbox || kyc.sandbox || otp.mode === 'test');
+  && (payments.sandbox || kyc.sandbox || login.mode === 'test');
 
 // Public routes are cheap to call, so each server instance limits them per address (in memory, no database write)
 const publicHits = new Map();

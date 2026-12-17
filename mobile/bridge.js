@@ -2,6 +2,7 @@
 // Exposes window.PGBXNative for app.js and live.js:
 //   secure     the session token in the iOS Keychain / Android Keystore (capacitor-secure-storage-plugin)
 //   biometric  Face ID, Touch ID or fingerprint to unlock (@capgo/capacitor-native-biometric)
+//   google     the phone's Google account picker for login (@capgo/capacitor-social-login; Android)
 //   push       FCM / APNs registration and taps on notifications (@capacitor/push-notifications)
 //   openUrl    payment pages in the in-app browser (@capacitor/browser)
 //   saveFile   statements through the share sheet (@capacitor/filesystem, @capacitor/share)
@@ -26,6 +27,25 @@ if (C && C.isNativePlatform && C.isNativePlatform()) {
       native.biometric.ready = !!r.isAvailable;
       native.biometric.kind = r.biometryType === 2 || r.biometryType === 4 ? 'face' : r.biometryType === 1 || r.biometryType === 3 ? 'touch' : 'any';
     }, () => {});
+  }
+
+  // Google login: answers Google's ID token for this app. Android only for now: the iPhone app would need its own
+  // client ID, and Apple then asks for a second private login option next to Google (App Store guideline 4.8).
+  if (P.SocialLogin && C.getPlatform() === 'android') {
+    let ready = null;
+    native.google = async webClientId => {
+      try {
+        ready = ready || P.SocialLogin.initialize({ google: { webClientId, mode: 'online', skipAuthOnlyAuthorizationAfterSignIn: true } });
+        await ready;
+        const r = await P.SocialLogin.login({ provider: 'google', options: {} });
+        if (r && r.result && r.result.idToken) return r.result.idToken;
+        throw new Error('No ID token');
+      } catch (e) {
+        const text = `${(e && e.code) || ''} ${(e && e.message) || ''}`, cancelled = /cancelled by user|USER_CANCELLED/i.test(text);
+        if (!cancelled) { ready = null; console.warn('Google login', text); }
+        throw Object.assign(new Error('Google login didn’t work on this phone. Try again, or use your email and password.'), { code: cancelled ? 'CANCELLED' : 'GOOGLE' });
+      }
+    };
   }
 
   // Push is switched on per platform at build time (PGBX_PUSH=android,ios npm run build:app) only once Firebase

@@ -5,7 +5,7 @@ import http from 'node:http';
 import { createMemoryDb } from '../server/memory-db.mjs';
 import { hashPassword, newTotpSecret, totp, sign } from '../server/security.mjs';
 
-Object.assign(process.env, { OTP_TEST_MODE: '1', PAYMENT_PROVIDER: 'sandbox', KYC_PROVIDER: 'sandbox', PAYMENT_WEBHOOK_SECRET: 'whsec-test', CRON_SECRET: 'cron-test' });
+Object.assign(process.env, { AUTH_TEST_MODE: '1', PAYMENT_PROVIDER: 'sandbox', KYC_PROVIDER: 'sandbox', PAYMENT_WEBHOOK_SECRET: 'whsec-test', CRON_SECRET: 'cron-test' });
 const { handle } = await import('../server/api.mjs');
 
 let db, server, base;
@@ -22,8 +22,10 @@ async function call(method, path, { body, token, ip = '10.1.0.1', headers = {}, 
 const ok = r => { assert.equal(r.status, 200, JSON.stringify(r.data)); return r.data; };
 const err = (r, status, code) => { assert.equal(r.status, status, JSON.stringify(r.data)); if (code) assert.equal(r.data.error, code); assert.ok(r.data.message); return r.data; };
 async function login(phone, ip) {
-  ok(await call('POST', '/api/v1/auth/otp/start', { body: { phone }, ip }));
-  return ok(await call('POST', '/api/v1/auth/otp/verify', { body: { phone, code: '123456', cookie: false }, ip })).token;
+  // the number in the test stands for a customer: it is their email's first part and their contact number
+  const r = ok(await call('POST', '/api/v1/auth/login', { body: { testEmail: phone + '@test.pk', cookie: false }, ip }));
+  await db.query(`update customers set phone = $2 where id = $1`, [r.customer.id, phone]);
+  return r.token;
 }
 const kycBody = (phone, extra = {}) => ({ cnic: '42201' + phone.slice(-7) + '3', name: 'Bilal Ahmed', dob: '1988-03-14', expiry: '2032-01-01', ...extra });
 async function verified(phone, ip) {

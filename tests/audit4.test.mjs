@@ -5,7 +5,7 @@ import http from 'node:http';
 import { createMemoryDb } from '../server/memory-db.mjs';
 import { hashPassword, newTotpSecret, totp } from '../server/security.mjs';
 
-Object.assign(process.env, { OTP_TEST_MODE: '1', PAYMENT_PROVIDER: 'sandbox', KYC_PROVIDER: 'sandbox', PAYMENT_WEBHOOK_SECRET: 'whsec-test', CRON_SECRET: 'cron-test' });
+Object.assign(process.env, { AUTH_TEST_MODE: '1', PAYMENT_PROVIDER: 'sandbox', KYC_PROVIDER: 'sandbox', PAYMENT_WEBHOOK_SECRET: 'whsec-test', CRON_SECRET: 'cron-test' });
 const { handle } = await import('../server/api.mjs');
 
 let db, server, base;
@@ -21,8 +21,10 @@ const err = (r, status, code) => { assert.equal(r.status, status, JSON.stringify
 let n = 0;
 const phone = () => '30099' + String(10000 + ++n).slice(-5);
 async function login(ph) {
-  ok(await call('POST', '/api/v1/auth/otp/start', { body: { phone: ph }, ip: '10.10.1.' + n }));
-  return ok(await call('POST', '/api/v1/auth/otp/verify', { body: { phone: ph, code: '123456', cookie: false }, ip: '10.10.1.' + n })).token;
+  // the number in the test stands for a customer: it is their email's first part and their contact number
+  const r = ok(await call('POST', '/api/v1/auth/login', { body: { testEmail: ph + '@test.pk', cookie: false }, ip: '10.10.1.' + n }));
+  await db.query(`update customers set phone = $2 where id = $1`, [r.customer.id, ph]);
+  return r.token;
 }
 async function verified() {
   const ph = phone(); const token = await login(ph);
@@ -98,12 +100,7 @@ test('parallel requests can’t overrun per-customer limits (open chats)', async
   assert.ok(res.filter(r => r.status === 200).length <= 5);
 });
 
-test('the store-review code has its own small allowance; staff can sign in from a known address during an attack', async () => {
-  const rv = '3009998801'; process.env.REVIEW_LOGIN = rv + ':482915:2099-12-31';
-  try {
-    const res = await Promise.all(Array.from({ length: 45 }, (_, i) => call('POST', '/api/v1/auth/otp/verify', { body: { phone: rv, code: String(100000 + i) }, ip: '192.0.2.' + (i + 1) })));
-    assert.ok(res.filter(r => r.data && r.data.error === 'WRONG_CODE').length <= 30);
-  } finally { delete process.env.REVIEW_LOGIN; }
+test('staff can sign in from a known address during an attack', async () => {
   const email = `known-${Math.random().toString(36).slice(2, 8)}@pgbx.test`, password = 'pw-known-long-enough';
   await db.query(`insert into staff (email, name, role, password_hash, totp_secret) values ($1, 'K', 'ops', $2, $3)`, [email, hashPassword(password), newTotpSecret()]);
   ok(await call('POST', '/api/v1/staff/login', { body: { email, password, cookie: false }, ip: '198.51.100.7' }));
@@ -125,8 +122,7 @@ test('a request key used again for a different request is refused; /sync is limi
   for (let i = 0; i < 45 && !codes.includes(429); i++) codes.push((await call('GET', '/api/v1/sync', { token: t })).status);   // 45: a minute can roll over mid-loop
   assert.ok(codes.includes(429));
   const ph = phone();
-  ok(await call('POST', '/api/v1/auth/otp/start', { body: { phone: ph }, ip: '10.10.5.1' }));
-  const v = ok(await call('POST', '/api/v1/auth/otp/verify', { body: { phone: ph, code: '123456', cookie: false, terms: '1.0' }, ip: '10.10.5.1' }));
+  const v = ok(await call('POST', '/api/v1/auth/login', { body: { testEmail: ph + '@test.pk', cookie: false, terms: '1.0' }, ip: '10.10.5.1' }));
   const c = await db.one(`select terms_version, terms_accepted_at from customers where id = $1`, [v.customer.id]);
   assert.equal(c.terms_version, '1.0'); assert.ok(c.terms_accepted_at);
   ok(await call('POST', '/api/v1/me/terms', { token: v.token, body: { version: '1.1' } }));

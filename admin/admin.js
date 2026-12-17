@@ -5,6 +5,8 @@ import { html, render, useState, useEffect, useRef } from '../vendor/htm-preact-
 import { api, useLoad, useStaff, SignIn, ChangePassword, Loading, Failed, Tag, Toast, useToast, Modal, Act, Asker, ask, Shown, Brand, pkr, when, day, ago, productName, PRODUCT_NAMES } from '../staff/kit.js';
 import { qrSvg } from '../staff/qr.js';
 
+// How staff recognise a customer: the login email, or the number for accounts from before email login
+const contactOf = c => c.login_email || (c.phone ? '+92 ' + c.phone : '—');
 const ORDER = Object.keys(PRODUCT_NAMES);
 const pkToday = () => new Date(Date.now() + 5 * 3600e3).toISOString().slice(0, 10);   // PGBX's business day is Pakistan time (UTC+5)
 const byProduct = (a, b) => ORDER.indexOf(a.product_id) - ORDER.indexOf(b.product_id);
@@ -82,7 +84,7 @@ function Kyc({ toast }) {
   return html`<${Head} title="Identity checks" sub="Checks the provider sent for a person to decide">
       <${Seg} label="Status" value=${status} onChange=${setStatus} options=${[['review', 'To review'], ['submitted', 'Waiting on provider'], ['failed', 'Failed'], ['passed', 'Passed']]} /></${Head}>
     <${Screen} load=${load}>${d => html`<${Card}><${Table} head=${['Customer', 'CNIC', 'Reason', 'Since', '']} empty="Nothing here." rows=${d.checks.map(k => html`<tr>
-      <td><a href=${'#customers/' + k.customer_id}>${k.name || '—'}</a><div class="muted small">+92 ${k.phone || '—'}</div></td>
+      <td><a href=${'#customers/' + k.customer_id}>${k.name || '—'}</a><div class="muted small">${contactOf(k)}</div></td>
       <td class="mono">${k.cnic || '—'}</td><td class="small">${k.reason || '—'}</td><td class="small">${ago(k.created_at)}</td>
       <td class="r">${['review', 'submitted'].includes(k.status) ? html`<button class="btn sm" onClick=${() => { setReason(''); setDeciding(k); }}>Decide</button>` : html`<${Tag} s=${k.status} />`}</td></tr>`)} /><${Shown} n=${d.checks.length} total=${d.total} /></${Card}>`}</${Screen}>
     ${deciding && html`<${Modal} title="Decide identity check" onClose=${() => setDeciding(null)}>
@@ -107,7 +109,7 @@ function Orders({ toast }) {
   return html`<${Head} title="Orders" sub="Flagged orders are paid but not credited automatically (amount mismatch, late payment or a failure)">
       <${Seg} label="Status" value=${status} onChange=${setStatus} options=${[['flagged', 'Needs operations'], ['pending_payment', 'Awaiting payment'], ['credited', 'Credited'], ['refunded', 'Refunded'], ['failed', 'Failed'], ['expired', 'Expired']]} /></${Head}>
     <${Screen} load=${load}>${d => html`<${Card}><${Table} head=${['Receipt', 'Customer', '#Total', 'Note', 'Created', '']} empty="No orders with this status." rows=${d.orders.map(o => html`<tr>
-      <td class="mono small">${o.receipt_no || o.id.slice(0, 8)}</td><td>${o.name || '—'}<div class="muted small">+92 ${o.phone || '—'}</div></td>
+      <td class="mono small">${o.receipt_no || o.id.slice(0, 8)}</td><td>${o.name || '—'}<div class="muted small">${contactOf(o)}</div></td>
       <td class="r num">${pkr(o.total_pkr)}</td><td class="small">${o.note || '—'}</td><td class="small">${when(o.created_at)}</td>
       <td class="r">${o.status === 'flagged' ? html`<button class="btn sm" onClick=${() => { setNote(''); setResolving(o); }}>Resolve</button>` : html`<${Tag} s=${o.status} />`}</td></tr>`)} /><${Shown} n=${d.orders.length} total=${d.total} /></${Card}>`}</${Screen}>
     ${resolving && html`<${Modal} title="Resolve order" onClose=${() => setResolving(null)}>
@@ -128,7 +130,7 @@ function Customers() {
   return html`<${Head} title="Customers" sub="Opening a customer is recorded in the audit log" />
     <${Card}><label class="f"><span class="sr">Search</span><input class="in" type="search" placeholder="Search by mobile number, name or CNIC" value=${q} onInput=${e => setQ(e.target.value)} /></label>
     <${Screen} load=${load}>${d => html`<${Table} head=${['Name', 'Mobile', 'CNIC', 'Identity', 'Account', 'Joined']} empty=${term ? 'No customers match.' : 'No customers yet.'} rows=${d.customers.map(c => html`<tr class="click" onClick=${() => go('customers', c.id)}>
-      <td><a href=${'#customers/' + c.id} onClick=${e => e.stopPropagation()}>${c.name || 'Not given yet'}</a></td><td class="num">${c.phone ? '+92 ' + c.phone : '—'}</td><td class="mono small">${c.cnic || '—'}</td>
+      <td><a href=${'#customers/' + c.id} onClick=${e => e.stopPropagation()}>${c.name || 'Not given yet'}</a></td><td class="num">${contactOf(c)}</td><td class="mono small">${c.cnic || '—'}</td>
       <td><${Tag} s=${c.kyc_status} /></td><td><${Tag} s=${c.status} /></td><td class="small">${day(c.created_at)}</td></tr>`)} /><${Shown} n=${d.customers.length} total=${d.total} />`}</${Screen}></${Card}>`;
 }
 function Customer({ id, me, toast }) {
@@ -142,7 +144,7 @@ function Customer({ id, me, toast }) {
     load.reload();
   };
   return html`<${Screen} load=${load} back=${{ title: 'Customer not found', href: '#customers', label: 'All customers' }}>${d => html`
-    <${Head} title=${d.customer.name || 'Customer'} sub=${d.customer.phone ? '+92 ' + d.customer.phone : 'Closed account'}>
+    <${Head} title=${d.customer.name || 'Customer'} sub=${d.customer.status === 'closed' ? 'Closed account' : contactOf(d.customer)}>
       <a class="btn sm sec" href="#customers">All customers</a>
       ${me.role === 'admin' && d.customer.status === 'active' && html`<${Act} cls="btn sm danger" run=${() => setStatus('suspended')}>Suspend</${Act}>`}
       ${me.role === 'admin' && d.customer.status === 'suspended' && html`<${Act} cls="btn sm" run=${() => setStatus('active')}>Reactivate</${Act}>`}
@@ -152,7 +154,7 @@ function Customer({ id, me, toast }) {
         <dt>Account</dt><dd><${Tag} s=${d.customer.status} /></dd><dt>Identity</dt><dd><${Tag} s=${d.customer.kyc_status} /> ${d.customer.kyc_at ? day(d.customer.kyc_at) : ''}</dd>
         <dt>CNIC</dt><dd class="mono">${d.customer.cnic || '—'}</dd><dt>Date of birth</dt><dd>${d.customer.dob ? day(d.customer.dob) : '—'}</dd>
         <dt>Email</dt><dd>${d.customer.email || '—'}</dd><dt>Address</dt><dd>${d.customer.address || '—'}</dd><dt>Joined</dt><dd>${day(d.customer.created_at)}</dd>
-        ${d.customer.closed_at && html`<dt>Closed</dt><dd>${day(d.customer.closed_at)} (was +92 ${d.customer.closed_phone})</dd>`}</dl></${Card}>
+        ${d.customer.closed_at && html`<dt>Closed</dt><dd>${day(d.customer.closed_at)} ${d.customer.closed_email || d.customer.closed_phone ? `(was ${contactOf({ login_email: d.customer.closed_email, phone: d.customer.closed_phone })})` : ''}</dd>`}</dl></${Card}>
       <${Card} title=${'Wallet · ' + pkr(d.wallet.total_value_pkr)}><${Table} head=${['Product', '#Units', '#Reserved', '#Value']} empty="No metal held." rows=${d.wallet.holdings.map(h => html`<tr>
         <td>${productName(h.product_id)}</td><td class="r num">${h.units}</td><td class="r num">${h.reserved || 0}</td><td class="r num">${pkr(h.value_pkr)}</td></tr>`)} /></${Card}>
       <${Card} title="Orders"><${Table} head=${['Receipt', '#Total', 'Status', 'Date']} empty="No orders." rows=${d.orders.map(o => html`<tr>
@@ -276,7 +278,7 @@ function Micro({ id, toast }) {
             <dt>Paid</dt><dd>${found.order.units} × $1 · ${pkr(found.order.total_pkr)} · <${Tag} s=${found.order.status} /></dd>${found.order.note && html`<dt>Note</dt><dd>${found.order.note}</dd>`}
             <dt>Transactions</dt><dd class="mono small" style="overflow-wrap:anywhere">${found.order.transactions.join(', ')}</dd></dl>`
         : html`<dl class="kv"><dt>Transaction</dt><dd class="mono">${found.transaction.ref} (${found.transaction.side === 'buy' ? 'buy' : 'sell'})</dd>
-            <dt>Customer</dt><dd><a href=${'#customers/' + found.transaction.customer.id}>${found.transaction.customer.name || '—'}</a> · +92 ${found.transaction.customer.phone || '—'}</dd>
+            <dt>Customer</dt><dd><a href=${'#customers/' + found.transaction.customer.id}>${found.transaction.customer.name || '—'}</a> · ${contactOf(found.transaction.customer)}</dd>
             <dt>Amount</dt><dd>${grams(found.transaction.grams)} for ${pkr(found.transaction.amount_pkr)} at ${pkr(found.transaction.price_gram)}/g</dd>
             <dt>Status</dt><dd><${Tag} s=${found.transaction.status} /> ${when(found.transaction.created_at)}</dd>
             ${found.transaction.order_ref && html`<dt>Order</dt><dd class="mono">${found.transaction.order_ref}</dd>`}
@@ -336,7 +338,7 @@ function MicroLot({ ref_ }) {
     </div>
     <${Card} title="Transactions in this lot" action=${d.pages > 1 && html`<div class="row"><button class="btn sm sec" disabled=${page === 0} onClick=${() => setPage(page - 1)}>Previous</button><span class="small">Page ${page + 1} of ${d.pages}</span><button class="btn sm sec" disabled=${page + 1 >= d.pages} onClick=${() => setPage(page + 1)}>Next</button></div>`}>
       <${Table} head=${['Transaction ID', 'Customer', '#Grams in lot', '#Amount', 'When']} empty="No transactions yet." rows=${d.transactions.map(t => html`<tr>
-        <td class="mono small">${t.ref}${t.grams < t.txn_grams && html` <span class="tag" title="Split between two lots">split</span>`}</td><td>${t.name || '—'}<div class="muted small">+92 ${t.phone || '—'}</div></td>
+        <td class="mono small">${t.ref}${t.grams < t.txn_grams && html` <span class="tag" title="Split between two lots">split</span>`}</td><td>${t.name || '—'}<div class="muted small">${contactOf(t)}</div></td>
         <td class="r num">${Number(t.grams).toFixed(6)}</td><td class="r num">${pkr(t.amount_pkr)}</td><td class="small">${when(t.created_at)}</td></tr>`)} /></${Card}>`}</${Screen}>`;
 }
 function MicroPayouts({ done, toast }) {
@@ -345,7 +347,7 @@ function MicroPayouts({ done, toast }) {
   const [ref, setRef] = useState('');
   const pay = () => settled(api(`/admin/micro/payouts/${paying.id}`, { method: 'POST', body: { ref } }), () => { toast('Payout recorded. The customer has been told.'); setPaying(null); load.reload(); }, setPaying, load, toast);
   return html`<${Screen} load=${load}>${d => html`<${Card} title=${done ? 'Payouts sent' : 'Sales to pay out'}><${Table} head=${['Sale', 'Customer', '#Grams', '#Amount', 'Pay to (IBAN)', '']} empty=${done ? 'Nothing paid yet.' : 'No payouts waiting.'} rows=${d.payouts.map(p => html`<tr>
-    <td class="mono small">${p.ref}<div class="muted">${when(p.created_at)}</div></td><td><a href=${'#customers/' + p.customer_id}>${p.name || '—'}</a><div class="muted small">+92 ${p.phone || '—'}</div></td>
+    <td class="mono small">${p.ref}<div class="muted">${when(p.created_at)}</div></td><td><a href=${'#customers/' + p.customer_id}>${p.name || '—'}</a><div class="muted small">${contactOf(p)}</div></td>
     <td class="r num">${Number(p.grams).toFixed(4)}</td><td class="r num">${pkr(p.amount_pkr)}</td><td class="mono small">${p.payout_to}${p.sandbox && html`<div><span class="tag bad" title="This customer's gold was bought with test payments">test money: don’t pay</span></div>`}</td>
     <td class="r">${done ? html`<span class="small mono">${p.payout_ref}</span><div class="muted small">${when(p.paid_out_at)}</div>` : html`<button class="btn sm" onClick=${() => { setRef(''); setPaying(p); }}>Mark paid</button>`}</td></tr>`)} /><${Shown} n=${d.payouts.length} total=${d.total} /></${Card}>
     ${paying && html`<${Modal} title="Record the bank transfer" onClose=${() => setPaying(null)}>
@@ -366,7 +368,7 @@ function Refunds({ toast }) {
       <${Seg} label="Status" value=${status} onChange=${setStatus} options=${[['due', 'To refund'], ['refunded', 'Refunded']]} /></${Head}>
     <${Screen} load=${load}>${d => html`<${Card}><${Table} head=${['What', 'Customer', '#Amount', 'Why', 'Paid with', status === 'due' ? '' : 'Refunded']} empty=${status === 'due' ? 'No refunds due.' : 'Nothing refunded yet.'} rows=${d.refunds.map(r => html`<tr>
       <td>${REFUND_KIND[r.kind] || r.kind}<div class="mono small">${r.entity_ref || String(r.entity_id).slice(0, 8)}</div></td>
-      <td>${r.customer_id ? html`<a href=${'#customers/' + r.customer_id}>${r.name || 'Customer'}</a>` : '—'}<div class="muted small">${r.phone ? '+92 ' + r.phone : ''}</div></td>
+      <td>${r.customer_id ? html`<a href=${'#customers/' + r.customer_id}>${r.name || 'Customer'}</a>` : '—'}<div class="muted small">${r.customer_id ? contactOf(r) : ''}</div></td>
       <td class="r num">${pkr(r.amount_pkr)}</td><td class="small" style="max-width:260px">${r.reason}</td>
       <td class="small">${r.provider || '—'}<div class="mono muted">${r.payment_ref || ''}</div>${r.provider === 'sandbox' && html`<div><span class="tag bad">test money: nothing to refund</span></div>`}</td>
       <td class="r">${r.status === 'due' ? html`<button class="btn sm" onClick=${() => { setRef(''); setPaying(r); }}>Mark refunded</button>` : html`<span class="small mono">${r.refund_ref}</span><div class="muted small">${when(r.refunded_at)} · ${r.refunded_by || ''}</div>`}</td></tr>`)} />
@@ -429,9 +431,9 @@ function Chats({ id, me, toast, refreshCounts }) {
     ${list.error && html`<${Failed} error=${list.error} retry=${list.reload} />`}
     ${!list.data && !list.error ? html`<${Loading} />` : rows.length === 0 ? html`<div class="empty">${status === 'active' ? 'No active chats.' : 'Nothing here.'}</div>`
       : rows.map(c => html`<a class=${'chat-row' + (c.id === id ? ' on' : '') + (c.waiting ? ' waiting' : '')} href=${'#chats/' + c.id}>
-          <div class="spread"><b>${c.customer.name || (c.customer.phone ? '+92 ' + c.customer.phone : 'Customer')}</b><span class="small muted">${ago(c.last_message_at)}</span></div>
+          <div class="spread"><b>${c.customer.name || contactOf(c.customer)}</b><span class="small muted">${ago(c.last_message_at)}</span></div>
           <div class="small">${c.summary}</div>
-          <div class="small muted mono">${c.ref}${c.customer.name && c.customer.phone ? ' · +92 ' + c.customer.phone : ''}</div>
+          <div class="small muted mono">${c.ref}${c.customer.name ? ' · ' + contactOf(c.customer) : ''}</div>
           <div class="spread small muted" style="margin-top:2px"><span class="ellipsis">${c.last_body || ''}</span>${c.waiting ? html`<span class="tag warn">reply</span>` : html`<span class=${'tag ' + (CHAT_TAG[c.status] || '')}>${CHAT_LABEL[c.status] || c.status}</span>`}</div>
         </a>`)}
     ${list.data && html`<${Shown} n=${rows.length} total=${list.data.total} />`}
@@ -509,7 +511,7 @@ function ChatThread({ id, me, toast, onChange }) {
   const confLive = conf && conf.status === 'valid' && new Date(conf.expires_at) > new Date();
   return html`<div class="chat-thread">
     <div class="card chat-head">
-      <div class="spread"><div><a class="btn sm ghost back-link" href="#chats">‹ All chats</a><h2 style="margin:0">${u.name || 'Customer'} <span class="muted small">+92 ${u.phone || '—'}</span></h2>
+      <div class="spread"><div><a class="btn sm ghost back-link" href="#chats">‹ All chats</a><h2 style="margin:0">${u.name || 'Customer'} <span class="muted small">${contactOf(u)}${u.login_email && u.phone ? ' · +92 ' + u.phone : ''}</span></h2>
         <div class="small muted">${KIND_LABEL[c.kind]} · <span class="mono">${c.ref}</span> · started ${when(c.created_at)}</div></div>
         <span class=${'tag ' + (CHAT_TAG[c.status] || '')}>${CHAT_LABEL[c.status]}</span></div>
       <details class="chat-ctx-box" open=${matchMedia('(min-width: 861px) and (min-height: 900px)').matches}><summary>Customer and request</summary><div class="chat-ctx">
@@ -582,7 +584,7 @@ function BarSales({ toast }) {
   return html`<${Head} title="Bar sell-backs" sub="Bars customers sold back to PGBX at a rate confirmed in chat. The bars have left their wallet; pay the amount to their bank account.">
       <${Seg} label="Status" value=${done ? 'paid' : 'due'} onChange=${v => setDone(v === 'paid')} options=${[['due', 'To pay'], ['paid', 'Paid']]} /></${Head}>
     <${Screen} load=${load}>${d => html`<${Card}><${Table} head=${['Sale', 'Customer', 'Bars', '#Amount', 'Pay to (IBAN)', '']} empty=${done ? 'Nothing paid yet.' : 'No payments waiting.'} rows=${d.sales.map(b => html`<tr>
-      <td class="mono small">${b.ref}<div class="muted">${when(b.created_at)}</div></td><td><a href=${'#customers/' + b.customer.id}>${b.customer.name || '—'}</a><div class="muted small">+92 ${b.customer.phone || '—'}</div></td>
+      <td class="mono small">${b.ref}<div class="muted">${when(b.created_at)}</div></td><td><a href=${'#customers/' + b.customer.id}>${b.customer.name || '—'}</a><div class="muted small">${contactOf(b.customer)}</div></td>
       <td class="small">${b.lines.map(l => `${l.units} × ${productName(l.product_id)} @ ${pkr(l.unit_price_pkr)}`).join(', ')}</td><td class="r num">${pkr(b.total_pkr)}</td><td class="mono small">${b.payout_to}${b.sandbox && html`<div><span class="tag bad" title="These bars were bought with test payments">test money: don’t pay</span></div>`}</td>
       <td class="r">${done ? html`<span class="small mono">${b.payout_ref}</span><div class="muted small">${when(b.paid_out_at)}${b.paid_out_by ? ' · ' + b.paid_out_by : ''}</div>` : html`<button class="btn sm" onClick=${() => { setRef(''); setPaying(b); }}>Mark paid</button>`}</td></tr>`)} />
       <${Shown} n=${d.sales.length} total=${d.total} /></${Card}>`}</${Screen}>
@@ -603,13 +605,13 @@ function Support({ toast }) {
   return html`<${Head} title="Support" sub="Problems customers report from the app">
       <${Seg} label="Status" value=${status} onChange=${setStatus} options=${[['open', 'Open'], ['closed', 'Closed']]} /></${Head}>
     <${Screen} load=${load}>${d => html`<${Card}><${Table} head=${['Customer', 'Topic', 'Message', 'Sent', '']} empty=${status === 'open' ? 'No open requests.' : 'Nothing closed yet.'} rows=${d.requests.map(r => html`<tr>
-      <td>${r.customer_id ? html`<a href=${'#customers/' + r.customer_id}>${r.name || 'Customer'}</a>` : '—'}<div class="muted small">${r.phone ? '+92 ' + r.phone : ''}</div></td>
+      <td>${r.customer_id ? html`<a href=${'#customers/' + r.customer_id}>${r.name || 'Customer'}</a>` : '—'}<div class="muted small">${r.customer_id ? contactOf(r) : ''}</div></td>
       <td><span class="tag">${r.topic}</span></td><td class="small" style="max-width:420px">${r.body}</td><td class="small">${ago(r.created_at)}</td>
       <td class="r">${r.status === 'open' ? html`<button class="btn sm" onClick=${() => { setReply(''); setOpen(r); }}>Reply</button>` : html`<span class="muted small">${when(r.closed_at)}</span>`}</td></tr>`)} /><${Shown} n=${d.requests.length} total=${d.total} /></${Card}>`}</${Screen}>
     ${open && html`<${Modal} title="Reply and close" onClose=${() => setOpen(null)}>
       <p class="small" style="background:var(--fill);padding:12px;border-radius:8px">${open.body}</p>
       <label class="f"><span>Reply (sent to the customer’s inbox; optional)</span><textarea class="in" rows="4" value=${reply} onInput=${e => setReply(e.target.value)}></textarea>
-        <small>Never ask for a PIN or login code. For anything sensitive, call the customer on their registered number.</small></label>
+        <small>Never ask for a PIN or password. For anything sensitive, answer in the app or call the number in the customer’s details.</small></label>
       <div class="row" style="justify-content:flex-end"><button class="btn sec" onClick=${() => setOpen(null)}>Cancel</button><${Act} run=${close}>${reply.trim() ? 'Send and close' : 'Close without reply'}</${Act}></div>
     </${Modal}>`}`;
 }

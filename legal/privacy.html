@@ -34,10 +34,10 @@ who it is shared with, how long it is kept and the choices you have. “PGBX”,
 <table>
 <thead><tr><th>Data</th><th>When</th><th>Why</th></tr></thead>
 <tbody>
-<tr><td>Mobile number</td><td>When you log in or sign up</td><td>Your account and login codes sent by SMS</td></tr>
+<tr><td>Email address, and your name if you use Google</td><td>When you sign up or log in</td><td>Your account, confirming your email and resetting your password. Your password is kept by Google Firebase in scrambled (hashed) form; PGBX never sees it</td></tr>
 <tr><td>Full name, CNIC number, date of birth, CNIC expiry date</td><td>Identity verification, before your first purchase</td><td>Know-your-customer checks the law requires for buying precious metals; matching you at a dealer when you collect</td></tr>
 <tr><td>CNIC photos and a selfie</td><td>Identity verification</td><td>Collected and checked by our identity verification provider <span class="tbc">[provider name]</span>; we receive the result</td></tr>
-<tr><td>Email and home address (optional)</td><td>If you add them in your profile</td><td>Statements and contacting you</td></tr>
+<tr><td>Mobile number and home address (optional)</td><td>If you add them in your profile</td><td>Statements and contacting you</td></tr>
 <tr><td>Purchases, payments, holdings, collections and sales</td><td>When you buy, collect or sell</td><td>Providing the service, your wallet and statements, accounting and legal record-keeping</td></tr>
 <tr><td>Bank account number (IBAN)</td><td>When you sell gold or bars back to PGBX</td><td>Paying you</td></tr>
 <tr><td>Rate chat messages, photos and PDFs</td><td>When you ask PGBX support for a final rate</td><td>Agreeing the final rate for your request, and a record of what was agreed</td></tr>
@@ -69,7 +69,7 @@ have legal effects without a person at PGBX being able to review them.</p>
 <tbody>
 <tr><td>Vercel Inc. (hosting)</td><td>Runs the app and its server</td><td>All data passing through the app; servers in the United States <span class="tbc">[PGBX to confirm region]</span></td></tr>
 <tr><td>Supabase Inc. (database)</td><td>Stores your records</td><td>All account records; region <span class="tbc">[PGBX to confirm]</span></td></tr>
-<tr><td>Twilio Inc.</td><td>Sends login codes by SMS</td><td>Mobile number</td></tr>
+<tr><td>Google Firebase Authentication</td><td>Login with email and password or Google, and the emails for it</td><td>Email address, password (hashed), name and picture link from Google if you use it, IP address and device type at login</td></tr>
 <tr><td><span class="tbc">[payment provider]</span></td><td>Takes payments</td><td>Payment amount and reference; your card or account details go to them directly, never to PGBX</td></tr>
 <tr><td><span class="tbc">[identity provider]</span></td><td>Identity verification</td><td>CNIC details, CNIC photos, selfie</td></tr>
 <tr><td>Google Firebase Cloud Messaging</td><td>Phone notifications</td><td>Push token and the notification text</td></tr>

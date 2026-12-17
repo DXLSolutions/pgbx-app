@@ -24,7 +24,7 @@ npm install
 npm run dev            # http://localhost:8080  ·  /live  ·  /admin  ·  /dealer
 ```
 
-The dev server runs the providers in test mode: login code **123456**, sandbox payments and identity checks. It prints
+The dev server runs the providers in test mode: any email and password logs in, sandbox payments and identity checks. It prints
 sample staff logins and their authenticator secrets (the current 6-digit code is printed too). Data is lost when it stops.
 `npm test` runs the database and API tests (no network or database needed).
 
@@ -82,40 +82,31 @@ International spot converted at the interbank rate is not the local Sarafa rate;
 (fallback for week and month: Stooq daily closes), converted to PKR per tola at the current USD/PKR rate. If no source answers,
 the app says history is unavailable rather than drawing a made-up chart.
 
-## Login codes by SMS or WhatsApp (FR-A1)
+## Customer login: email and password, or Google (FR-A1)
 
-The demo uses `api/otp.mjs`; the production build uses `/api/v1/auth/otp/*`, which adds database-backed limits, the optional human check and the login session. Both use the same Twilio settings below.
+Firebase Authentication (project `pgbx-ac0f5`) keeps the passwords and sends the "confirm your email" and "reset your
+password" emails. The app signs in with Firebase (`firebase-login.js`) and passes Firebase's signed ID token to
+`POST /api/v1/auth/login`; the server checks the signature, the project, the time and that the email is confirmed, then
+opens the PGBX session. Passwords never reach PGBX. Google and password logins with the same email reach the same account.
+The mobile number is an optional contact detail. Closing an account also deletes its Firebase login.
 
-`api/otp.mjs` sends and checks real one-time codes through [Twilio Verify](https://www.twilio.com/docs/verify).
-Twilio generates, sends, expires (10 minutes) and checks the code; the app and this server never see it, and the
-provider keys stay on the server (Rule 6). Only Pakistani mobile numbers (+92 30x–34x, 355) are accepted, a number can
-request a new code every 30 seconds, and Twilio adds its own rate limits and fraud blocking.
+Switching it on (once):
 
-Abuse limits now in place (no extra accounts needed): code requests must come from the app's own pages (Origin check,
-JSON only); at most 3 codes per number per hour, 5 code requests per device (IP) per 10 minutes and 20 code checks per
-device per 10 minutes. These are kept in each server instance's memory, so they are best effort. **Still to do:** a shared
-rate-limit store (for example Vercel KV / Upstash) and a human check (for example Cloudflare Turnstile) before sending,
-plus Twilio geo-permissions limited to Pakistan, Fraud Guard and a spending alert.
+1. Firebase console › Authentication › Sign-in method: enable **Email/Password** and **Google**; disable **Phone**.
+2. Authentication › Settings: check that the website's domain is under *Authorised domains*; under *Password policy*
+   require 8 characters with a letter and a number (the app asks for the same).
+3. Authentication › Templates: set the sender name and app name customers see in the emails.
+4. Project settings › Android app `com.dxl.pgbx`: add the **SHA-1** of the upload key and of the *app signing key*
+   (Play Console › Test and release › App integrity). Without the second one Google login fails in the Play version.
+5. Sign-in method › Google › Web SDK configuration: copy the **Web client ID** into Vercel as `GOOGLE_WEB_CLIENT_ID`.
+   Until it is set, the Android app hides "Continue with Google". `FIREBASE_WEB_CONFIG` stays as it is.
+6. Run `npm run db:migrate` **before** deploying this version, then `npm run launch:check`.
 
-If the code service cannot be reached, the app shows an error with Retry. Demo mode is used only when the server reports
-that no provider is connected.
+Accounts opened with a mobile number before this version have no login email, so their owners start a new account.
+Apps up to 1.0.3 are told to update. The demo at `/` accepts any email and password and sends nothing.
 
-Until the keys below are set, the login runs in **demo mode**: it says so on screen, sends nothing, and accepts any 6 digits.
-
-Turn on real codes:
-
-1. Create a Twilio account, then in the console create a **Verify service** (Verify → Services).
-2. In Vercel → project `pgbx-app` → Settings → Environment Variables, add for Production:
-   `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_VERIFY_SERVICE_SID`.
-3. Redeploy. The production app (`/live` and the phone apps) then sends real SMS codes through `/api/v1/auth/otp/*`,
-   which has the human check and database-backed limits. The demo at `/` only sends real codes if `OTP_DEMO_SMS=1` is
-   also set; leave it unset in production, because the demo endpoint's limits are per server instance and could be
-   used to run up SMS costs.
-4. Recommended in Twilio: restrict SMS geo-permissions to Pakistan and keep Fraud Guard on.
-
-WhatsApp codes: since March 2024 WhatsApp requires the business's own approved WhatsApp Business sender.
-Connect PGBX's WhatsApp sender to the Verify service in Twilio, then add `OTP_WHATSAPP=1` and redeploy;
-until then the app shows WhatsApp as "soon" and offers SMS. Twilio charges per message and per successful verification.
+The iPhone app has email login only: Google there needs an iOS client ID, and Apple then also asks for a login option
+such as Sign in with Apple (App Store guideline 4.8).
 
 ## Stack
 
@@ -123,7 +114,7 @@ until then the app shows WhatsApp as "soon" and offers SMS. Twilio charges per m
 - Preact + htm self-hosted in `vendor/` (licences in `vendor/LICENSES.txt`); no third-party script or font at runtime
 - Fonts: Apple's system families, used through CSS system-font keywords (Apple licenses them for Apple platforms only, so
   they are not embedded): **SF Pro** for text and controls (`--sans`), **SF Compact** for tight layouts such as tab labels,
-  small caps labels, chips and pills (`--compact`), **SF Mono** for receipt numbers, codes and OTP boxes (`--mono`) and
+  small caps labels, chips and pills (`--compact`), **SF Mono** for receipt numbers, codes (`--mono`) and
   **New York** for headings and prices (`--serif`). iPhone, iPad and Mac show the real fonts; Android and Windows fall back to
   Roboto / Segoe UI, Georgia and Consolas. SF Compact appears only where it is installed; elsewhere SF Pro is used.
 - One inline SVG icon family (24 px grid, 1.8 px stroke), drawn ingots and the PGBX coin mark
@@ -155,7 +146,7 @@ Rules the screens follow:
 
 - **Back works like a phone app.** The phone's back button, iOS edge swipe and browser back step back through screens. Back closes an open dialog first, steps back inside identity verification, and never leaves a payment in progress.
 - **No lost work.** Leaving Personal details, a report or identity verification with unsaved input asks first ("Discard your changes?" / "Keep editing"), whether you leave by the back button, the tab bar or the phone's back gesture. The cart survives closing the app.
-- **PIN lifecycle.** The first login asks the customer to create their own PIN (easy PINs like 1234 are refused with a reason). "Forgot PIN?" and five wrong PINs both lead to an SMS login and a new PIN. "Unlock with PIN" only appears once a PIN exists.
+- **PIN lifecycle.** The first login asks the customer to create their own PIN (easy PINs like 1234 are refused with a reason). "Forgot PIN?" and five wrong PINs both lead to a new login and a new PIN. "Unlock with PIN" only appears once a PIN exists.
 - **Guests are told why.** Tapping something that needs an account explains it ("Log in to buy 1 gram Gold.") and returns them there after logging in.
 - **Forgiving actions.** Removing a cart item or deleting a price alert shows Undo. Log out, cancel collection, close account and reset demo explain their consequences before confirming.
 - **No dead ends.** Notifications open what they're about (a collection, a receipt, a price chart). Empty states say what to do next; errors offer a retry.
@@ -188,7 +179,7 @@ Row-level security is on for every table with no policies, so only the server's 
 `supabase/seed.sql` is **sample data for development only**.
 
 **API** (`server/api.mjs`, served as `/api/v1/*` by `api/v1.mjs`): one route per action, each calling one SQL function and
-turning error codes into plain language. Customers sign in with an SMS code; the session token (256 random bits, only
+turning error codes into plain language. Customers sign in with a confirmed email (password or Google); the session token (256 random bits, only
 its SHA-256 stored) is an HttpOnly, SameSite=Strict cookie on the web or a Bearer token kept in the phone's secure
 storage. Staff sign in with a password (scrypt) **and** an authenticator code (TOTP); roles are admin, ops and dealer.
 Payment and identity providers report results through HMAC-signed webhooks. Abuse limits are stored in the database,
@@ -201,15 +192,15 @@ The full list, including the demo, build and local development variables, is in 
 | Variable | Purpose | Until it is set |
 |---|---|---|
 | `DATABASE_URL` | PostgreSQL connection. On Supabase use the pooled connection string (port 6543). | API answers "not connected" |
-| `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_VERIFY_SERVICE_SID` | SMS login codes (see below). `OTP_WHATSAPP=1` adds WhatsApp. | No login in production |
+| `FIREBASE_WEB_CONFIG` | Customer login: the Firebase web app's public config, as JSON (see above). | No login in production |
+| `GOOGLE_WEB_CLIENT_ID` | Google login in the Android app (public ID, see above). | The Android app hides Google login |
 | `TURNSTILE_SITE_KEY`, `TURNSTILE_SECRET` | Cloudflare human check before a code is sent | Skipped |
 | `PAYMENT_PROVIDER`, `PAYMENT_WEBHOOK_SECRET` | Payment provider and its webhook signing secret. The provider adapter (`server/providers.mjs`) is written once PGBX chooses one. | No payments |
 | `KYC_PROVIDER`, `KYC_WEBHOOK_SECRET` | Identity verification provider | No identity checks |
 | `FCM_SERVICE_ACCOUNT` | Firebase service account JSON for push to Android and iOS | Notifications stay in the app |
 | `SITE_PASSWORD` | Password screen in front of the whole site (see above) | Site open |
 | `CRON_SECRET` | Protects the scheduled sweep (Vercel sends it automatically) | Sweep refused |
-| `OTP_DEMO_SMS=1` | Lets the demo at `/` send real SMS codes. Leave unset in production. | Demo login stays in demo mode |
-| `OTP_TEST_MODE=1`, `PAYMENT_PROVIDER=sandbox`, `KYC_PROVIDER=sandbox` | **Test modes. Never in production.** Code 123456 logs anyone in; payments and checks always pass. | — |
+| `AUTH_TEST_MODE=1`, `PAYMENT_PROVIDER=sandbox`, `KYC_PROVIDER=sandbox` | **Test modes. Never in production.** Anyone can log in as any email; payments and checks always pass. | — |
 
 ### Connecting PGBX's database
 
@@ -388,9 +379,8 @@ and no tracking; check it again whenever a plugin or SDK is added.
 * **`npm run launch:check`** (with the production settings, e.g. `node --env-file=.env.production scripts/launch-check.mjs`)
   lists what blocks launch: missing providers, test modes, sample staff, dealers or premiums, unset retention, missing
   legal pages, the placeholder app ID. It reads the database but never changes it.
-* **Store review login**: set `REVIEW_LOGIN=<number>:<6-digit code>:<last day, YYYY-MM-DD>` (number without 0 or +92) while Apple or Google
-  review the app; that number logs in with that code and no SMS is sent. Approve the account's identity in Admin ›
-  Identity checks beforehand, and remove the setting once the app is approved. Review logins are audited.
+* **Store review login**: create an ordinary account with an email PGBX controls, confirm the email, approve its identity in
+  Admin › Identity checks, and give Apple and Google that email and password.
 * **Legal pages**: `legal/privacy.html` and `legal/terms.html` (public at `/legal/privacy` and `/legal/terms`, also behind
   the site password, and linked from Account › Terms and privacy). They are **drafts** for PGBX's lawyer.
 * **Store material**: `docs/store/listing.md` (names, description, keywords, review notes, declarations),
@@ -407,8 +397,7 @@ and no tracking; check it again whenever a plugin or SDK is added.
   alone can lose up to a day of ledger entries), then restore one backup to a scratch project to prove it works.
 - [ ] **Uptime check**: add an external monitor (for example Better Stack or UptimeRobot) on the production domain
   and on `/api/v1/config`, alerting PGBX's on call phone and email.
-- [ ] Remove every test mode (`OTP_TEST_MODE`, `ALLOW_SANDBOX`, `sandbox` providers), and `REVIEW_LOGIN` once the
-  store review is approved.
+- [ ] Remove every test mode (`AUTH_TEST_MODE`, `ALLOW_SANDBOX`, `sandbox` providers)
 
 ## Performance rules
 
@@ -448,8 +437,8 @@ instead of a blank page. Returning users see a short splash (under 1 s) before t
 
 | Area | Screens | SRS |
 |---|---|---|
-| Login | Animated splash, mobile number + one-time code login, PIN lock (prototype PIN 1234) with face unlock, 30 s pause after 3 wrong PINs and OTP login required after 5, guest browsing, auto-lock after 2 min | FR-A1, FR-A3, FR-A4, FR-A5 |
-| Identity | CNIC details, CNIC front and back capture, selfie, verification before the first purchase; profile edits to name, CNIC or date of birth require re-verification; mobile number change by OTP | FR-A2, FR-N2 |
+| Login | Animated splash, email and password or Google login, PIN lock (prototype PIN 1234) with face unlock, 30 s pause after 3 wrong PINs and a new login required after 5, guest browsing, auto-lock after 2 min | FR-A1, FR-A3, FR-A4, FR-A5 |
+| Identity | CNIC details, CNIC front and back capture, selfie, verification before the first purchase; profile edits to name, CNIC or date of birth require re-verification | FR-A2, FR-N2 |
 | Rates | Live gold and silver buy/sell per tola and per gram, rolling-digit prices, change % since opening, sparkline, world spot (platinum, palladium, copper), freshness, delayed state; tap a card for the day/week/month history chart and price alerts | FR-R1–R6 |
 | Buy | 11 products, whole-unit stepper, cart mixing gold and silver in one order, 60 s price lock with refresh, per-order (10 units) and per-day (Rs 1,500,000) sample limits, payment choice, receipt; a prototype switch shows payment succeeding but crediting failing, with 3 retries, hand-off to operations and later credit | FR-P1–P7, FR-B1–B8 |
 | Wallet | Holdings by product count, weights, sell value, reserved units, pending credits, history from an append-only ledger, statement for a chosen period as CSV or printable PDF | FR-W1–W4 |
@@ -468,7 +457,7 @@ Live:
 Sample or simulated:
 - If the live feed is unreachable, rates fall back to the Pakistan Sarafa 24K rate of 1 Oct 2026 (gold Rs 438,636/tola, silver Rs 6,528/tola) with random ticks, labelled "Simulated".
 - Sell prices use a sample spread (gold 1.2 %, silver 2.5 %).
-- Login: real SMS / WhatsApp codes once Twilio is connected (see above); until then demo mode accepts any 6 digits and sends nothing. The PIN is 1234 until changed.
+- Login: the demo accepts any email and password and sends nothing. The PIN is 1234 until changed.
 - Identity verification always passes; no camera is used and no image is taken.
 - Dealer phone numbers, coordinates and the customer's location (Saddar) are samples; the map is a schematic drawing.
 - Notifications appear in the app only; nothing is sent by push, SMS or email.

@@ -238,23 +238,18 @@ input[type=date].inp{min-width:0;-webkit-appearance:none;appearance:none}
 .phone{display:flex;align-items:center;height:52px;border:1px solid var(--border-2);border-radius:var(--r-md);background:var(--surface);transition:border-color var(--t2),box-shadow var(--t2)}
 .phone .cc{display:flex;align-items:center;height:28px;padding:0 12px 0 14px;font-weight:600;color:var(--text);border-right:1px solid var(--border)}
 .phone input{flex:1;min-width:0;height:100%;border:0;outline:0;background:transparent;font:inherit;font-size:17px;font-weight:500;letter-spacing:.02em;padding:0 12px;color:var(--text)}
-.phone .ok{margin-right:12px;width:22px;height:22px;border-radius:50%;background:var(--success);color:#fff;display:grid;place-items:center;animation:pop var(--t2) var(--ease) both}
-.phone .ok .icon{width:13px;height:13px;stroke-width:3}
-.otp{position:relative;display:grid;grid-template-columns:repeat(6,1fr);gap:8px;margin-top:16px}
-.otp input{position:absolute;inset:0;opacity:0;font-size:16px;width:100%;height:100%;cursor:text;border:0}
-.ob{height:56px;border-radius:var(--r-md);background:var(--surface);border:1px solid var(--border-2);display:grid;place-items:center;font:600 24px var(--mono);color:var(--text);transition:border-color var(--t2),background-color var(--t2)}
-.ob.cur{border-color:var(--green-700);box-shadow:0 0 0 3px rgba(18,96,58,.14)}
-.ob.cur::after{content:'';width:2px;height:22px;border-radius:1px;background:var(--green-700);animation:blink 1s steps(1) infinite}
-@keyframes blink{50%{opacity:0}}
-.otp.ok .ob{border-color:var(--success);background:var(--success-bg);color:var(--success)}
-.otp.err{animation:shake .4s var(--ease)}
+.pw{position:relative;display:block}
+.pw .inp{padding-right:72px}
+.pw .linkbtn{position:absolute;right:4px;top:0;height:100%;min-height:0;padding:0 12px}
+.google{margin-top:16px;gap:10px}
+.or{display:flex;align-items:center;gap:12px;margin:16px 0 -4px;font-size:13px;color:var(--text-2)}
+.or::before,.or::after{content:'';flex:1;height:1px;background:var(--border)}
 
 /* segmented control */
 .seg{position:relative;display:grid;grid-template-columns:repeat(var(--n),1fr);background:var(--fill);border-radius:var(--r-md);padding:3px}
 .seg .knob{position:absolute;top:3px;bottom:3px;left:3px;width:calc((100% - 6px) / var(--n));border-radius:9px;background:var(--surface);box-shadow:0 1px 3px rgba(17,32,22,.14),0 0 0 .5px rgba(17,32,22,.04);transition:transform var(--t3) var(--ease)}
 .seg button{position:relative;z-index:1;min-height:44px;font-size:14px;font-weight:600;color:var(--text-2);text-align:center;transition:color var(--t2)}
 .seg button.on{color:var(--text)}
-.seg button .soon{font-weight:500;color:var(--text-2)}
 
 /* stepper */
 .stepper{display:inline-flex;align-items:center;background:var(--fill);border-radius:var(--r-md);padding:3px;flex:none}
@@ -531,7 +526,6 @@ button.notice{transition:transform var(--t1)}button.notice:active{transform:scal
 .mark{width:64px;height:64px;border-radius:50%;display:grid;place-items:center;margin:0 auto;background:var(--success-bg);color:var(--success);animation:pop .4s var(--ease) both}
 .mark.warning{background:var(--warning-bg);color:var(--warning)}
 .mark.danger{background:var(--danger-bg);color:var(--danger)}
-.linkbtn.change-num{min-height:0;font-size:14px;padding:12px 4px;margin:-12px -4px}
 .mark svg path{stroke-dasharray:1;stroke-dashoffset:1;animation:draw .45s .25s var(--ease) forwards}
 
 /* ---------- KYC ---------- */

@@ -5,7 +5,7 @@ import http from 'node:http';
 import { createMemoryDb } from '../server/memory-db.mjs';
 import { hashPassword, newTotpSecret, totp, sign } from '../server/security.mjs';
 
-Object.assign(process.env, { OTP_TEST_MODE: '1', PAYMENT_PROVIDER: 'sandbox', KYC_PROVIDER: 'sandbox', PAYMENT_WEBHOOK_SECRET: 'whsec-test', CRON_SECRET: 'cron-test' });
+Object.assign(process.env, { AUTH_TEST_MODE: '1', PAYMENT_PROVIDER: 'sandbox', KYC_PROVIDER: 'sandbox', PAYMENT_WEBHOOK_SECRET: 'whsec-test', CRON_SECRET: 'cron-test' });
 const { handle } = await import('../server/api.mjs');
 
 let db, server, base, ratesUp = true;
@@ -24,8 +24,10 @@ const ok = r => { assert.equal(r.status, 200, JSON.stringify(r.data)); return r.
 const err = (r, status, code) => { assert.equal(r.status, status, JSON.stringify(r.data)); if (code) assert.equal(r.data.error, code); assert.ok(r.data.message); return r.data; };
 
 async function login(phone, ip) {
-  ok(await call('POST', '/api/v1/auth/otp/start', { body: { phone }, ip }));
-  return ok(await call('POST', '/api/v1/auth/otp/verify', { body: { phone, code: '123456', device: 'Test phone', cookie: false }, ip })).token;
+  // the number in the test stands for a customer: it is their email's first part and their contact number
+  const r = ok(await call('POST', '/api/v1/auth/login', { body: { testEmail: phone + '@test.pk', device: 'Test phone', cookie: false }, ip }));
+  await db.query(`update customers set phone = $2 where id = $1`, [r.customer.id, phone]);
+  return r.token;
 }
 async function verified(phone, ip) {
   const token = await login(phone, ip);
@@ -59,22 +61,22 @@ after(async () => { server.close(); await db.close(); });
 
 test('config and public catalogue', async () => {
   const c = ok(await call('GET', '/api/v1/config'));
-  assert.equal(c.live, true); assert.equal(c.otp.mode, 'test');
+  assert.equal(c.live, true); assert.equal(c.login.mode, 'test');
   assert.equal(ok(await call('GET', '/api/v1/dealers')).dealers.length, 4);
   assert.ok(ok(await call('GET', '/api/v1/products')).products.length >= 10);
   err(await call('GET', '/api/v1/nope'), 404, 'NOT_FOUND');
-  err(await call('POST', '/api/v1/auth/otp/start', { raw: 'phone=1', headers: { 'Content-Type': 'text/plain' } }), 415, 'JSON_ONLY');
+  err(await call('POST', '/api/v1/auth/login', { raw: 'testEmail=1', headers: { 'Content-Type': 'text/plain' } }), 415, 'JSON_ONLY');
 });
 
-test('login: number checks, wrong code, sessions and logout', async () => {
-  err(await call('POST', '/api/v1/auth/otp/start', { body: { phone: '12345' }, ip: '10.0.1.1' }), 400, 'BAD_PHONE');
-  ok(await call('POST', '/api/v1/auth/otp/start', { body: { phone: '0300 1110001' }, ip: '10.0.1.1' }));
-  err(await call('POST', '/api/v1/auth/otp/start', { body: { phone: '3001110001' }, ip: '10.0.1.1' }), 429, 'RATE_LIMITED');   // 30 s between codes
-  err(await call('POST', '/api/v1/auth/otp/verify', { body: { phone: '3001110001', code: '000000' }, ip: '10.0.1.1' }), 400, 'WRONG_CODE');
-  const v = ok(await call('POST', '/api/v1/auth/otp/verify', { body: { phone: '3001110001', code: '123456', cookie: false }, ip: '10.0.1.1' }));
+test('login: email checks, sessions and logout', async () => {
+  err(await call('POST', '/api/v1/auth/login', { body: { testEmail: 'not-an-email' }, ip: '10.0.1.1' }), 400, 'LOGIN_FAILED');
+  err(await call('POST', '/api/v1/auth/login', { body: {}, ip: '10.0.1.1' }), 400, 'LOGIN_FAILED');
+  err(await call('POST', '/api/v1/auth/otp/start', { body: { phone: '3001110001' }, ip: '10.0.1.1' }), 410, 'UPDATE_REQUIRED');   // apps from before email login
+  const v = ok(await call('POST', '/api/v1/auth/login', { body: { testEmail: ' New.Customer@Test.pk ', cookie: false }, ip: '10.0.1.1' }));
   assert.equal(v.customer.isNew, true);
   const cookie = v.token && (await call('GET', '/api/v1/me', { token: v.token })).data;
-  assert.equal(cookie.profile.phone, '3001110001');
+  assert.equal(cookie.profile.email, 'new.customer@test.pk'); assert.equal(cookie.profile.phone, null);
+  assert.equal(ok(await call('POST', '/api/v1/auth/login', { body: { testEmail: 'new.customer@test.pk', cookie: false }, ip: '10.0.1.1' })).customer.isNew, false);
   assert.equal(cookie.kyc.status, 'none');
   err(await call('GET', '/api/v1/me'), 401, 'SESSION_REQUIRED');
   err(await call('GET', '/api/v1/me', { token: 'not-a-token' }), 401, 'SESSION_EXPIRED');
@@ -83,15 +85,14 @@ test('login: number checks, wrong code, sessions and logout', async () => {
 });
 
 test('login cookie is HttpOnly and cookie writes need the app origin', async () => {
-  ok(await call('POST', '/api/v1/auth/otp/start', { body: { phone: '3001110002' }, ip: '10.0.2.1' }));
-  const r = await call('POST', '/api/v1/auth/otp/verify', { body: { phone: '3001110002', code: '123456' }, ip: '10.0.2.1' });
+  const r = await call('POST', '/api/v1/auth/login', { body: { testEmail: '3001110002' + '@test.pk' }, ip: '10.0.2.1' });
   assert.equal(r.data.token, undefined);                      // web sign-in: the token is only in the HttpOnly cookie
   const set = r.headers.get('set-cookie');
   assert.match(set, /pgbx_s=/); assert.match(set, /HttpOnly/); assert.match(set, /SameSite=Strict/);
   const cookie = set.split(';')[0];
   ok(await call('GET', '/api/v1/me', { headers: { cookie } }));
   err(await call('PATCH', '/api/v1/me', { headers: { cookie, origin: 'https://evil.example' }, body: { email: 'a@b.co' } }), 403, 'BAD_ORIGIN');
-  ok(await call('PATCH', '/api/v1/me', { headers: { cookie, origin: 'https://pgbx-app.vercel.app' }, body: { email: 'a@b.co' } }));
+  ok(await call('PATCH', '/api/v1/me', { headers: { cookie, origin: 'https://pgbx-app.vercel.app' }, body: { address: 'House 1' } }));
 });
 
 test('identity check outcomes and the gate on buying', async () => {
@@ -210,9 +211,8 @@ test('closing the account: blocked while holding metal, then closes and frees th
   const closed = ok(await call('POST', '/api/v1/account/close', { token: fresh, body: {} }));
   assert.equal(closed.closed, true);
   err(await call('GET', '/api/v1/me', { token: fresh }), 401, 'SESSION_EXPIRED');
-  await db.query(`delete from rate_limits where key like 'otp-send-30s:3001110010'`);
-  const again = ok(await call('POST', '/api/v1/auth/otp/verify', { body: { phone: '3001110010', code: '123456', cookie: false }, ip: '10.0.10.2' }));
-  assert.equal(again.customer.isNew, true, 'the number can open a new account');
+  const again = ok(await call('POST', '/api/v1/auth/login', { body: { testEmail: '3001110010' + '@test.pk', cookie: false }, ip: '10.0.10.2' }));
+  assert.equal(again.customer.isNew, true, 'the email can open a new account');
 });
 
 test('staff sign-in needs password and authenticator code', async () => {
@@ -282,7 +282,7 @@ test('admin: identity review, flagged orders, customer suspension, reconciliatio
   assert.equal(detail.wallet.holdings[0].units, 2);
   err(await call('POST', `/api/v1/admin/customers/${customers[0].id}/status`, { token: opsToken, body: { status: 'suspended' } }), 403);
   ok(await call('POST', `/api/v1/admin/customers/${customers[0].id}/status`, { token: admin, body: { status: 'suspended', reason: 'Test' } }));
-  err(await call('POST', '/api/v1/auth/otp/verify', { body: { phone: '3001110004', code: '123456' }, ip: '10.0.4.9' }), 403, 'ACCOUNT_INACTIVE');
+  err(await call('POST', '/api/v1/auth/login', { body: { testEmail: '3001110004' + '@test.pk' }, ip: '10.0.4.9' }), 403, 'ACCOUNT_INACTIVE');
   ok(await call('POST', `/api/v1/admin/customers/${customers[0].id}/status`, { token: admin, body: { status: 'active' } }));
   ok(await call('POST', '/api/v1/admin/vault', { token: opsToken, body: { product_id: 'g-1g', units: 498 } }));
   const rec = ok(await call('GET', '/api/v1/admin/reconciliation', { token: opsToken })).reconciliation;

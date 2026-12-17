@@ -20,10 +20,19 @@ if (env('VERCEL_ENV') && env('VERCEL_ENV') !== 'production') warn(`These setting
 if (!env('DATABASE_URL') && !env('DATABASE_URL_SECRET')) block('Neither DATABASE_URL nor DATABASE_URL_SECRET is set: the app has no database.');
 else if (/supabase/.test(env('DATABASE_URL')) && !/:6543\//.test(env('DATABASE_URL'))) warn('DATABASE_URL does not use port 6543. On Supabase use the pooled (transaction) connection string.');
 else ok('Database connection string is set (pooled).');
-const twilio = ['TWILIO_ACCOUNT_SID', 'TWILIO_AUTH_TOKEN', 'TWILIO_VERIFY_SERVICE_SID'].filter(k => !env(k));
-if (twilio.length) block('SMS login codes are not set up (missing ' + twilio.join(', ') + '): nobody can log in.');
-else ok('SMS login codes (Twilio Verify) are set up.');
-if (env('OTP_TEST_MODE') === '1') block('OTP_TEST_MODE=1: the code 123456 would log anyone in. Remove it.');
+let fb = null; try { fb = JSON.parse(env('FIREBASE_WEB_CONFIG') || 'null'); } catch { }
+if (!fb || !fb.projectId || !fb.apiKey) block('Customer login is not set up (FIREBASE_WEB_CONFIG is missing or not valid JSON): nobody can log in.');
+else {
+  ok(`Customer login through Firebase (${fb.projectId}).`);
+  // The same public answer every app gets: which addresses may open the Google window
+  const r = await fetch('https://identitytoolkit.googleapis.com/v1/projects?key=' + fb.apiKey).then(x => x.json(), () => null);
+  if (!r || !r.authorizedDomains) warn('Couldn’t read the Firebase login settings: check the key in FIREBASE_WEB_CONFIG.');
+  else if (!r.authorizedDomains.includes(new URL(config.apiOrigin).hostname)) block(`${new URL(config.apiOrigin).hostname} is not an authorised domain in Firebase (Authentication › Settings): Google login fails on the website.`);
+  let sa = null; try { sa = JSON.parse(env('FCM_SERVICE_ACCOUNT') || 'null'); } catch { }
+  if (!sa || sa.project_id !== fb.projectId) warn('FCM_SERVICE_ACCOUNT is missing or from another Firebase project: logins of closed accounts are not deleted (the app stores require it).');
+}
+if (!env('GOOGLE_WEB_CLIENT_ID')) warn('GOOGLE_WEB_CLIENT_ID is missing: the Android app hides "Continue with Google".');
+if (env('AUTH_TEST_MODE') === '1') block('AUTH_TEST_MODE=1: anyone could log in as any email. Remove it.');
 if (env('ALLOW_SANDBOX') === '1') block('ALLOW_SANDBOX=1: test payments and identity checks would be allowed. Remove it.');
 if (!env('PAYMENT_PROVIDER')) block('No payment provider (PAYMENT_PROVIDER): customers can’t pay.');
 else if (env('PAYMENT_PROVIDER') === 'sandbox') block('PAYMENT_PROVIDER=sandbox: payments are simulated.');
@@ -37,9 +46,7 @@ if (!env('CRON_SECRET')) block('CRON_SECRET is missing: the scheduled sweep (exp
 else ok('Scheduled sweep is protected.');
 if (!env('FCM_SERVICE_ACCOUNT')) warn('FCM_SERVICE_ACCOUNT is missing: notifications stay inside the app (no phone notifications).');
 else { try { const j = JSON.parse(env('FCM_SERVICE_ACCOUNT')); j.project_id && j.private_key ? ok('Push notifications (Firebase) are set up.') : warn('FCM_SERVICE_ACCOUNT is not a service account file.'); } catch { warn('FCM_SERVICE_ACCOUNT is not valid JSON.'); } }
-if (!env('TURNSTILE_SECRET')) warn('Cloudflare human check is off (TURNSTILE_*): bots can request login codes (each costs an SMS).');
-if (env('OTP_DEMO_SMS') === '1') warn('OTP_DEMO_SMS=1: the public demo can send real SMS codes.');
-if (env('REVIEW_LOGIN')) warn('REVIEW_LOGIN is on: the store-review number can log in without SMS. Remove it once the review is approved.');
+if (!env('TURNSTILE_SECRET')) warn('Cloudflare human check is off (TURNSTILE_*): bots can open accounts.');
 if (env('SITE_PASSWORD')) warn('SITE_PASSWORD is set: the website (including the production web app at /live and the admin panel) is behind the password screen. The phone apps still work.');
 
 // ---------- app identity and the files that go to the stores ----------
@@ -64,7 +71,7 @@ if (env('DATABASE_URL')) {
   try {
     db = await connectPostgres(env('DATABASE_URL'));
     const one = (q, p) => db.one(q, p);
-    const migrated = await one(`select exists (select 1 from pg_trigger where tgname = 'ledger_not_negative') ok`);
+    const migrated = await one(`select exists (select 1 from information_schema.columns where table_name = 'customers' and column_name = 'login_email') ok`);
     if (!migrated.ok) block('The database is missing the latest migrations (supabase/migrations). Apply them in order.');
     else ok('Database migrations are up to date.');
     const sampleStaff = await db.query(`select email from staff where email like '%@pgbx.test' and active`);

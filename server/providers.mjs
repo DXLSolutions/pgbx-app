@@ -1,8 +1,8 @@
 // External providers behind small adapters. Each has a test mode for development that must be switched on
 // explicitly, so a misconfigured production server can never accept fake logins, payments or identity checks.
 //
-//   SMS login codes   Twilio Verify       TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, TWILIO_VERIFY_SERVICE_SID   (test: OTP_TEST_MODE=1, code 123456)
-//                     or Firebase Auth    FIREBASE_WEB_CONFIG (the web app's public firebaseConfig, JSON)
+//   Customer login    Firebase Auth       FIREBASE_WEB_CONFIG (the web app's public firebaseConfig, JSON): email + password, Google
+//                                         GOOGLE_WEB_CLIENT_ID (public; Google login in the Android app)           (test: AUTH_TEST_MODE=1, any email)
 //   Human check       Cloudflare Turnstile TURNSTILE_SITE_KEY, TURNSTILE_SECRET                              (optional; skipped when unset)
 //   Payments          PAYMENT_PROVIDER + PAYMENT_WEBHOOK_SECRET (HMAC-SHA256 signed webhooks)                 (test: PAYMENT_PROVIDER=sandbox)
 //   Identity checks   KYC_PROVIDER + KYC_WEBHOOK_SECRET                                                       (test: KYC_PROVIDER=sandbox)
@@ -20,29 +20,10 @@ async function fetchJson(url, opts = {}, ms = 10000) {
   } finally { clearTimeout(t); }
 }
 
-// ---------- SMS login codes ----------
-const TWILIO_ERRORS = {
-  20404: 'This code has expired or was already used. Request a new code.',
-  60200: 'That number can’t receive codes. Check it and try again.',
-  60202: 'Too many wrong codes. Request a new code.',
-  60203: 'Too many codes sent to this number. Try again in 10 minutes.',
-  60205: 'This number can’t receive SMS. Use a mobile number.',
-  60410: 'Codes to this number are temporarily blocked. Contact PGBX support.',
-};
-// App Store / Play Store review: Apple and Google reviewers can't receive Pakistani SMS, so one review-only number may
-// log in with a fixed code instead. REVIEW_LOGIN="3001234567:482915:2026-12-31" (number without 0 or +92, a 6-digit
-// code, and the last day it works). Off unless set, and off after that day; set it only while a store review is running,
-// then remove it. Every review login is audited and attempts are limited (server/api.mjs).
-export function reviewLogin(phone, code) {
-  const m = /^(3\d{9}):(\d{6}):(\d{4}-\d{2}-\d{2})$/.exec(env('REVIEW_LOGIN') || '');
-  if (!m || m[2] === '123456' || phone !== m[1] || new Date(m[3] + 'T23:59:59+05:00') < new Date()) return null;
-  if (code === undefined) return true;                     // asking whether this number is the review number
-  const a = Buffer.from(String(code)), b = Buffer.from(m[2]);
-  return a.length === b.length && crypto.timingSafeEqual(a, b);
-}
-// Firebase Authentication (phone): the app sends and checks the code with Firebase, then hands the server Firebase's
-// signed ID token. The server checks the signature against Google's published keys, the project, the times and the
-// phone number before opening a PGBX session.
+// ---------- customer login (Firebase Authentication) ----------
+// The app signs the customer in with Firebase (email and password, or Google) and hands the server Firebase's signed ID
+// token; passwords never reach PGBX. The server checks the signature against Google's published keys, the project and
+// the times before opening a PGBX session.
 export function firebaseConfig() {
   try { const c = JSON.parse(env('FIREBASE_WEB_CONFIG') || 'null'); return c && /^[a-z0-9-]+$/.test(c.projectId) && c.apiKey && c.appId ? c : null; }
   catch (e) { return null; }
@@ -62,7 +43,7 @@ async function keyFor(kid) {
   return googleKeys.keys[kid] || null;
 }
 const b64json = s => JSON.parse(Buffer.from(s, 'base64url').toString('utf8'));
-// Returns the verified national number (e.g. 3001234567), or null
+// Returns who signed in, or null when the token isn't genuine, fresh and from one of the two sign-in methods
 export async function verifyFirebaseToken(token, projectId) {
   if (typeof token !== 'string' || token.length > 4096) return null;
   const parts = token.split('.');
@@ -78,40 +59,38 @@ export async function verifyFirebaseToken(token, projectId) {
   const now = Math.floor(Date.now() / 1000);
   if (!ok || claims.aud !== projectId || claims.iss !== 'https://securetoken.google.com/' + projectId) return null;
   if (!(claims.exp > now) || !(claims.iat <= now + 300) || !(claims.auth_time <= now + 300) || typeof claims.sub !== 'string' || !claims.sub) return null;
-  if (now - claims.auth_time > 600) return null;                     // the code was checked in the last 10 minutes
-  const m = /^\+92(3\d{9})$/.exec(claims.phone_number || '');
-  return m ? m[1] : null;
+  if (now - claims.auth_time > 600) return null;                     // signed in during the last 10 minutes
+  const provider = claims.firebase && claims.firebase.sign_in_provider;
+  if (provider !== 'password' && provider !== 'google.com') return null;
+  const email = typeof claims.email === 'string' ? claims.email.trim().toLowerCase() : '';
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 200) return null;
+  return { uid: claims.sub, email, verified: claims.email_verified === true, provider, name: typeof claims.name === 'string' ? claims.name.trim().slice(0, 100) : '' };
 }
 
-export const otp = {
-  get mode() { return env('TWILIO_ACCOUNT_SID') && env('TWILIO_AUTH_TOKEN') && env('TWILIO_VERIFY_SERVICE_SID') ? 'twilio' : firebaseConfig() ? 'firebase' : env('OTP_TEST_MODE') === '1' ? 'test' : 'off'; },
-  channels() { return this.mode === 'twilio' ? ['sms', ...(env('OTP_WHATSAPP') === '1' ? ['whatsapp'] : [])] : this.mode === 'test' || this.mode === 'firebase' ? ['sms'] : []; },
-  async twilio(path, form) {
-    const auth = Buffer.from(`${env('TWILIO_ACCOUNT_SID')}:${env('TWILIO_AUTH_TOKEN')}`).toString('base64');
-    const r = await fetchJson(`https://verify.twilio.com/v2/Services/${env('TWILIO_VERIFY_SERVICE_SID')}/${path}`, {
-      method: 'POST', headers: { Authorization: 'Basic ' + auth, 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(form),
+export const login = {
+  get mode() { return firebaseConfig() ? 'firebase' : env('AUTH_TEST_MODE') === '1' ? 'test' : 'off'; },
+  get googleClientId() { return env('GOOGLE_WEB_CLIENT_ID') || null; },
+  async verify({ firebaseToken, testEmail }) {
+    if (this.mode === 'firebase') return verifyFirebaseToken(firebaseToken, firebaseConfig().projectId);
+    const email = typeof testEmail === 'string' ? testEmail.trim().toLowerCase() : '';
+    if (this.mode !== 'test' || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return null;
+    return { uid: 'test:' + email, email, verified: true, provider: 'password', name: '' };
+  },
+  // Closing a PGBX account also deletes its Firebase login. Answers true once the login is gone.
+  async remove(uid) {
+    if (uid.startsWith('test:')) return true;
+    const c = firebaseConfig(); if (!c || !env('FCM_SERVICE_ACCOUNT')) return false;
+    const sa = JSON.parse(env('FCM_SERVICE_ACCOUNT'));
+    if (sa.project_id !== c.projectId) return false;
+    const r = await fetchJson(`https://identitytoolkit.googleapis.com/v1/projects/${c.projectId}/accounts:delete`, {
+      method: 'POST', headers: { Authorization: 'Bearer ' + await googleAccessToken(sa, 'https://www.googleapis.com/auth/identitytoolkit'), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ localId: uid }),
     });
-    if (!r.ok) { const e = new Error(TWILIO_ERRORS[r.data.code] || 'We couldn’t reach the SMS service. Try again.'); e.status = r.status === 429 ? 429 : 400; e.expose = true; throw e; }
-    return r.data;
-  },
-  async send(phone, channel = 'sms') {
-    if (reviewLogin(phone)) return { channel };             // the store reviewer's number: no SMS is sent
-    if (this.mode === 'test') return { channel };
-    if (this.mode === 'firebase') return { channel: 'sms', firebase: true };   // the app asks Firebase to send it
-    if (this.mode !== 'twilio') { const e = new Error('Login codes aren’t available right now. Please try again later.'); e.status = 503; e.expose = true; throw e; }
-    const d = await this.twilio('Verifications', { To: '+92' + phone, Channel: channel === 'whatsapp' ? 'whatsapp' : 'sms', Locale: 'en' });
-    return { channel: d.channel || channel };
-  },
-  async check(phone, code) {
-    if (reviewLogin(phone)) return reviewLogin(phone, code);
-    if (this.mode === 'test') return code === '123456';
-    if (this.mode !== 'twilio') return false;
-    const d = await this.twilio('VerificationCheck', { To: '+92' + phone, Code: code });
-    return d.status === 'approved';
+    return r.ok || (r.data.error && r.data.error.message === 'USER_NOT_FOUND') || false;
   },
 };
 
-// ---------- human check before sending codes ----------
+// ---------- human check before a login ----------
 export const turnstile = {
   get siteKey() { return env('TURNSTILE_SITE_KEY') || null; },
   get enabled() { return !!env('TURNSTILE_SECRET'); },
@@ -157,26 +136,27 @@ export const kyc = {
 };
 
 // ---------- push notifications (FCM HTTP v1; FCM also delivers to iOS through APNs) ----------
-let fcmToken = null;
-async function fcmAccessToken(sa) {
-  if (fcmToken && fcmToken.exp > Date.now() + 60000) return fcmToken.value;
+const accessTokens = new Map();                           // by scope
+async function googleAccessToken(sa, scope) {
+  const have = accessTokens.get(scope);
+  if (have && have.exp > Date.now() + 60000) return have.value;
   const now = Math.floor(Date.now() / 1000);
   const b64 = o => Buffer.from(JSON.stringify(o)).toString('base64url');
-  const unsigned = `${b64({ alg: 'RS256', typ: 'JWT' })}.${b64({ iss: sa.client_email, scope: 'https://www.googleapis.com/auth/firebase.messaging', aud: 'https://oauth2.googleapis.com/token', iat: now, exp: now + 3600 })}`;
+  const unsigned = `${b64({ alg: 'RS256', typ: 'JWT' })}.${b64({ iss: sa.client_email, scope, aud: 'https://oauth2.googleapis.com/token', iat: now, exp: now + 3600 })}`;
   const sig = crypto.createSign('RSA-SHA256').update(unsigned).sign(sa.private_key, 'base64url');
   const r = await fetchJson('https://oauth2.googleapis.com/token', {
     method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     body: new URLSearchParams({ grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer', assertion: `${unsigned}.${sig}` }),
   });
-  if (!r.ok) throw new Error('FCM auth failed');
-  fcmToken = { value: r.data.access_token, exp: Date.now() + r.data.expires_in * 1000 };
-  return fcmToken.value;
+  if (!r.ok) throw new Error('Google service account sign-in failed');
+  accessTokens.set(scope, { value: r.data.access_token, exp: Date.now() + r.data.expires_in * 1000 });
+  return r.data.access_token;
 }
 export const push = {
   get enabled() { return !!env('FCM_SERVICE_ACCOUNT'); },
   async send(token, { title, body, link }) {
     const sa = JSON.parse(env('FCM_SERVICE_ACCOUNT'));
-    const access = await fcmAccessToken(sa);
+    const access = await googleAccessToken(sa, 'https://www.googleapis.com/auth/firebase.messaging');
     const r = await fetchJson(`https://fcm.googleapis.com/v1/projects/${sa.project_id}/messages:send`, {
       method: 'POST', headers: { Authorization: 'Bearer ' + access, 'Content-Type': 'application/json' },
       body: JSON.stringify({ message: { token, notification: { title, body }, data: { link: link ? JSON.stringify(link) : '' } } }),
