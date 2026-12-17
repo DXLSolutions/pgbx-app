@@ -19,7 +19,7 @@ How it fits together:
 Phone app / web app / admin / dealer
               │  HTTPS
               ▼
-     Server on Vercel (pgbx-app.vercel.app, later PGBX's domain)
+     Server on Vercel (pgbx-exchange.vercel.app, later PGBX's domain)
        │            │             │              │
    Database     Firebase       Payment gateway  Identity provider
    (Supabase)   (login)        (to choose)      (to choose)
@@ -33,7 +33,7 @@ Phone app / web app / admin / dealer
 |---|---|---|
 | Code | GitHub `DXLSolutions/pgbx-app` (private), branch `main`; changes come in through pull requests | Done. |
 | Ibrahim's code | GitHub `DXLSolutions/pgbx-frontend`, `DXLSolutions/pgbx-backend` | No access yet (see section 6) |
-| Hosting | Vercel project `pgbx-app` | Live: https://pgbx-app.vercel.app |
+| Hosting | Vercel project `pgbx-app` | Live: https://pgbx-exchange.vercel.app |
 | Firebase | Project `pgbx-ac0f5` (Blaze plan) | Android app registered, fingerprints added, push key in Vercel |
 | Google Play | DXL Solutions developer account, app `com.dxl.pgbx` | Closed testing active, upload key reset requested |
 | Apple | DXL Solutions developer account | Not started |

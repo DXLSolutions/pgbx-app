@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import middleware from '../middleware.js';
 
-const B = 'https://pgbx-app.vercel.app';
+const B = 'https://pgbx-exchange.vercel.app';
 const passes = r => r.headers.get('x-middleware-next') === '1';
 const req = (path, init = {}) => new Request(B + path, init);
 

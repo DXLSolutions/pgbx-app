@@ -8,7 +8,7 @@
 const meta = n => document.querySelector(`meta[name="${n}"]`)?.content || '';
 export const NATIVE = !!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform());
 // Native apps call the production server; the web app calls its own origin.
-export const API_ROOT = (NATIVE ? meta('pgbx-api') || 'https://pgbx-app.vercel.app' : '') + '/api/v1';
+export const API_ROOT = (NATIVE ? meta('pgbx-api') || 'https://pgbx-exchange.vercel.app' : '') + '/api/v1';
 
 const secure = () => window.PGBXNative && window.PGBXNative.secure;
 let token = null;

@@ -92,7 +92,7 @@ test('login cookie is HttpOnly and cookie writes need the app origin', async () 
   const cookie = set.split(';')[0];
   ok(await call('GET', '/api/v1/me', { headers: { cookie } }));
   err(await call('PATCH', '/api/v1/me', { headers: { cookie, origin: 'https://evil.example' }, body: { email: 'a@b.co' } }), 403, 'BAD_ORIGIN');
-  ok(await call('PATCH', '/api/v1/me', { headers: { cookie, origin: 'https://pgbx-app.vercel.app' }, body: { address: 'House 1' } }));
+  ok(await call('PATCH', '/api/v1/me', { headers: { cookie, origin: 'https://pgbx-exchange.vercel.app' }, body: { address: 'House 1' } }));
 });
 
 test('identity check outcomes and the gate on buying', async () => {

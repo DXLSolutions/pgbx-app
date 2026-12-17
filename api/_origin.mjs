@@ -8,7 +8,7 @@ const BASE = DEV
   ? /^https:\/\/pgbx-app(?:-[a-z0-9-]+-ssyedahmadhassan-6204s-projects)?\.vercel\.app$|^http:\/\/(?:localhost|127\.0\.0\.1)(?::\d+)?$|^capacitor:\/\/localhost$|^https:\/\/localhost$/
   : /^https:\/\/pgbx-app(?:-[a-z0-9-]+-ssyedahmadhassan-6204s-projects)?\.vercel\.app$|^capacitor:\/\/localhost$|^https:\/\/localhost$/;
 // PGBX's own domain (apiOrigin in app.config.json, written here by scripts/apply-config.mjs)
-const OWN = /^https:\/\/pgbx-app\.vercel\.app$/;
+const OWN = /^https:\/\/pgbx-exchange\.vercel\.app$/;
 export const ALLOWED_ORIGIN = { test: o => typeof o === 'string' && (OWN.test(o) || BASE.test(o)) };
 
 // Adds CORS headers only for allowed origins. Same-origin requests need none. Note that CORS only limits other

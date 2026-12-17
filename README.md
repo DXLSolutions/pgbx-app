@@ -5,7 +5,7 @@ Requirement IDs (FR-*, NFR-*, CMP-*) are referenced in the code comments.
 
 | Part | Where | State |
 |---|---|---|
-| Customer app, **demo build** | `/` (`index.html`, `app.js`) | Live rates, sample customer data in the browser, demo controls. For presentations. |
+| Customer app, **demo build** | `/demo` (`index.html`, `app.js`; `demo/index.html` is generated) | Live rates, sample customer data in the browser, demo controls. For presentations. |
 | Customer app, **production build** | `/live`, and `dist/` for the phone apps | Same screens, every record from the API, no demo shortcuts. Needs the database. |
 | API and business rules | `/api/v1` (`server/`, `supabase/migrations/`) | Built and tested. Waits for PGBX's own database (`DATABASE_URL`). |
 | Admin panel | `/admin` | Built and tested on the API. |
@@ -13,7 +13,7 @@ Requirement IDs (FR-*, NFR-*, CMP-*) are referenced in the code comments.
 | iOS and Android apps | `mobile/` (Capacitor) | Projects generated; building and signing need Xcode, Android Studio and PGBX's store accounts. |
 
 **The deployed site is not connected to any PGBX system yet.** Until `DATABASE_URL` is set, `/live`, `/admin` and
-`/dealer` show that PGBX services aren't connected, and the demo at `/` works as before.
+`/dealer` show that PGBX services aren't connected, and the demo at `/demo` works as before.
 
 ## Run it
 
@@ -36,7 +36,7 @@ npx serve .            # or: python3 -m http.server 8080
 
 Then open http://localhost:3000 (serve) or http://localhost:8080 (python).
 A plain static server has no `/api`, so the page reads live rates from the deployed endpoint
-(`https://pgbx-app.vercel.app/api/rates`); if that is unreachable it switches to simulated rates and says so.
+(`https://pgbx-exchange.vercel.app/api/rates`); if that is unreachable it switches to simulated rates and says so.
 `npx vercel dev` runs the function locally.
 On a desktop the app shows inside a 390×844 phone frame; at phone width (500 px or less) it fills the screen.
 
@@ -105,7 +105,7 @@ Switching it on (once):
 6. Run `npm run db:migrate` **before** deploying this version, then `npm run launch:check`.
 
 Accounts opened with a mobile number before this version have no login email, so their owners start a new account.
-Apps up to 1.0.3 are told to update. The demo at `/` accepts any email and password and sends nothing.
+Apps up to 1.0.3 are told to update. The demo at `/demo` accepts any email and password and sends nothing.
 
 The iPhone app has email login only: Google there needs an iOS client ID, and Apple then also asks for a login option
 such as Sign in with Apple (App Store guideline 4.8).
@@ -418,7 +418,7 @@ Measured on a 4x-slowed CPU (a mid-range phone). Keep these when changing the ap
 ## Security headers
 
 `vercel.json` sends a Content-Security-Policy (scripts only from this site, connections only to this site and
-`pgbx-app.vercel.app`, no embedding in other sites), `X-Frame-Options: DENY`, `Permissions-Policy`, `Referrer-Policy`,
+`pgbx-exchange.vercel.app`, no embedding in other sites), `X-Frame-Options: DENY`, `Permissions-Policy`, `Referrer-Policy`,
 `X-Content-Type-Options` and `Cross-Origin-Opener-Policy`. The `/api` services send cross-origin (CORS) headers only to the app's own addresses
 (production, its previews and localhost), set in `api/_origin.mjs`; this stops other websites from using them in a browser. Keep scripts out of inline `<script>` tags and `on…=` attributes,
 or the policy will block them.
