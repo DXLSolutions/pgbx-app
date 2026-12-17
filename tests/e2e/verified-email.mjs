@@ -56,7 +56,7 @@ const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, is
 const page = await ctx.newPage(); const errors = []; const logins = [];
 page.on('pageerror', e => errors.push(e.message));
 page.on('response', r => { if (r.url().endsWith('/auth/login')) logins.push(r.status()); });   // every login the server was asked for
-await page.route(/^https:\/\/pgbx-app\.vercel\.app\//, async route => {
+await page.route(/^https:\/\/pgbx-exchange\.vercel\.app\//, async route => {
   const u = new URL(route.request().url());
   const r = await route.fetch({ url: `http://127.0.0.1:${PORT}${u.pathname}${u.search}` });
   await route.fulfill({ response: r });

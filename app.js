@@ -628,6 +628,13 @@ function PinPad({ onComplete, ok, err = 0, showFace, onFace, disabled, faceLabel
   }, [pin]);
   const off = disabled || wait || ok;
   const press = d => { if (off) return; buzz(); setPin(p => (p.length < 4 ? p + d : p)); };
+  const del = () => { if (!off) setPin(p => p.slice(0, -1)); };
+  // On a computer the PIN can be typed too
+  const typed = useRef(); typed.current = e => {
+    if (e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
+    if (/^[0-9]$/.test(e.key)) press(e.key); else if (e.key === 'Backspace') { e.preventDefault(); del(); }
+  };
+  useEffect(() => { const f = e => typed.current(e); addEventListener('keydown', f); return () => removeEventListener('keydown', f); }, []);
   const keys = ['1', '2', '3', '4', '5', '6', '7', '8', '9', 'face', '0', 'del'];
   return html`
     <div class=${'dots4' + (ok ? ' ok' : '') + (err ? ' err' : '')} key=${'e' + err} role="status" aria-label=${`${pin.length} of 4 digits entered`}>
@@ -636,7 +643,7 @@ function PinPad({ onComplete, ok, err = 0, showFace, onFace, disabled, faceLabel
     <div class=${'keypad' + (disabled ? ' off' : '')} aria-busy=${wait}>
       ${keys.map(k => {
         if (k === 'face') return showFace ? html`<button class="key plain" onClick=${onFace} disabled=${off} aria-label=${'Unlock with ' + faceLabel}><span><${Icon} n="face"/><span class="kl">${faceLabel}</span></span></button>` : html`<span></span>`;
-        if (k === 'del') return html`<button class="key plain" onClick=${() => { if (!off) setPin(p => p.slice(0, -1)); }} aria-label="Delete digit"><${Icon} n="del"/></button>`;
+        if (k === 'del') return html`<button class="key plain" onClick=${del} aria-label="Delete digit"><${Icon} n="del"/></button>`;
         return html`<button class="key" onClick=${() => press(k)}>${k}</button>`;
       })}
     </div>`;
@@ -697,7 +704,7 @@ function CreatePin({ reset, onDone }) {
   const done = p => {
     if (step === 0) {
       if (WEAK_PINS.has(p)) { setErr(e => e + 1); setMsg('That PIN is easy to guess. Choose a different one.'); return false; }
-      setFirst(p); setMsg(''); setStep(1); return false;
+      setFirst(p); setMsg(''); setErr(0); setStep(1); return false;   // no shake left over from an earlier mistake
     }
     if (p !== first) { setErr(e => e + 1); setMsg('The PINs didn’t match. Choose your PIN again.'); setStep(0); return false; }
     // onDone may answer with a message (the server refused the PIN): start again with it
@@ -748,6 +755,9 @@ const Seg = ({ items, value, onChange, label }) => {
   </div>`;
 };
 const Switch = ({ on }) => html`<span class=${'switch' + (on ? ' on' : '')} aria-hidden="true"><i></i></span>`;
+// The options of a <select>, [[value, label], ...]. They are redrawn only when they change: the app redraws every second, and
+// Preact rewrites the value of every <option> it redraws, which closes the list while the customer has it open.
+const Options = ({ items }) => useMemo(() => items.map(([v, l]) => html`<option value=${v}>${l}</option>`), [JSON.stringify(items)]);
 const Radio = ({ on }) => html`<span class=${'radio' + (on ? ' on' : '')} aria-hidden="true"></span>`;
 // `shine` (seconds) staggers a light sweep across the bar, used on the Buy list and Popular products
 const Thumb = ({ p, w = 44, shine }) => html`<span class=${'thumb' + (p.metal === 'silver' ? ' silver' : '') + (shine != null ? ' shine' : '')} style=${shine != null ? { '--shine-delay': shine + 's' } : null}><${Ingot} metal=${p.metal} w=${w} label=${p.short} /></span>`;
@@ -2306,12 +2316,12 @@ function ChangePin({ S, A }) {
     // Production: the server checks the current PIN when the new one is saved (wrong ones count towards the limit)
     if (step === 0) {
       if (!LIVE && !pinOk(p, S.pin)) { setErr(e => e + 1); setMsg('That isn’t your current PIN.'); A.pinWrong(); return false; }
-      setCur(p); setMsg(''); setStep(1); return false;
+      setCur(p); setMsg(''); setErr(0); setStep(1); return false;
     }
     if (step === 1) {
       if (p === cur) { setErr(e => e + 1); setMsg('Choose a PIN that’s different from your current one.'); return false; }
       if (WEAK_PINS.has(p)) { setErr(e => e + 1); setMsg('That PIN is easy to guess. Choose a different one.'); return false; }
-      setFirst(p); setMsg(''); setStep(2); return false;
+      setFirst(p); setMsg(''); setErr(0); setStep(2); return false;
     }
     if (p !== first) { setErr(e => e + 1); setMsg('The PINs didn’t match. Choose your new PIN again.'); setStep(1); return false; }
     if (!LIVE) { A.setPin(p); return finish(); }
@@ -2420,7 +2430,7 @@ function Report({ S, A }) {
     <p class="muted">Tell us what went wrong. PGBX support will see the order or collection you choose.</p>
     <label class="field"><span class="lbl">What is it about?</span>
       <select class="inp" value=${ref} onChange=${e => setRef(e.target.value)}>
-        ${opts.map(([v, l]) => html`<option value=${v}>${l}</option>`)}<option value="general">Something else</option>
+        <${Options} items=${[...opts, ['general', 'Something else']]} />
       </select></label>
     <label class="field"><span class="lbl">What happened?</span>
       <textarea class="inp" rows="5" maxlength="1000" placeholder="For example: I paid but the bar isn’t in my wallet" value=${text} onInput=${e => setText(e.target.value)}></textarea></label>
@@ -2634,7 +2644,7 @@ function AppraisalBook({ S, A }) {
           <div class="rt" style="min-width:0">
             <div class="chips" role="radiogroup" aria-label=${`Piece ${i + 1} metal`}>${[['gold', 'Gold'], ['silver', 'Silver']].map(([m, l]) => html`<button class=${'chipb sm' + (it.metal === m ? ' on' : '')} role="radio" aria-checked=${it.metal === m} onClick=${() => updItem(i, { metal: m, karat: '' })}>${l}</button>`)}</div>
             <div class="grid2" style="margin-top:8px">
-              <label><span class="tiny muted">Karat (if known)</span><select class="inp" value=${it.karat} onChange=${e => updItem(i, { karat: e.target.value })}><option value="">Not sure</option>${karats(it.metal).map(k => html`<option value=${k}>${it.metal === 'gold' ? k : KARAT_NAME[k]}</option>`)}</select></label>
+              <label><span class="tiny muted">Karat (if known)</span><select class="inp" value=${it.karat} onChange=${e => updItem(i, { karat: e.target.value })}><${Options} items=${[['', 'Not sure'], ...karats(it.metal).map(k => [k, it.metal === 'gold' ? k : KARAT_NAME[k]])]} /></select></label>
               <label><span class="tiny muted">Grams (about)</span><input class="inp" inputmode="decimal" value=${it.approx_g || ''} onInput=${e => updItem(i, { approx_g: e.target.value.replace(/[^\d.]/g, '').replace(/(\..*)\./g, '$1').slice(0, 8) })} /></label>
             </div>
             <input class="inp" style="margin-top:8px" maxlength="80" aria-label="What the piece is" placeholder="What is it? e.g. 4 bangles, necklace set" value=${it.note || ''} onInput=${e => updItem(i, { note: e.target.value })} />
@@ -2651,7 +2661,7 @@ function AppraisalBook({ S, A }) {
         </div></section>
       <section class="sec"><div class="sec-h"><h3>Where</h3></div>
         <div class="card">
-          <label class="field" style="margin-top:0"><span class="lbl">City</span><select class="inp" value=${d.city} onChange=${e => up({ city: e.target.value })}>${svc.appraisal.cities.map(c => html`<option value=${c}>${c}</option>`)}</select>
+          <label class="field" style="margin-top:0"><span class="lbl">City</span><select class="inp" value=${d.city} onChange=${e => up({ city: e.target.value })}><${Options} items=${svc.appraisal.cities.map(c => [c, c])} /></select>
             <div class="hint">Doorstep visits are available in ${svc.appraisal.cities.join(', ')} for now.</div></label>
           <label class="field"><span class="lbl">Area</span><input class=${'inp' + (touched && errs.area ? ' bad' : '')} placeholder="e.g. DHA Phase 6" value=${d.area} onInput=${e => up({ area: e.target.value })} />${E('area')}</label>
           <label class="field"><span class="lbl">Full address</span><textarea class=${'inp' + (touched && errs.address ? ' bad' : '')} rows="2" autocomplete="street-address" placeholder="House, street, block" value=${d.address} onInput=${e => up({ address: e.target.value })}></textarea>${E('address')}</label>
@@ -2764,7 +2774,7 @@ function GiftNew({ S, A }) {
       <section class="sec"><div class="sec-h"><h3>Deliver to</h3></div><div class="card">
         <label class="field" style="margin-top:0"><span class="lbl">Recipient’s name</span><input class=${'inp' + (touched && errs.name ? ' bad' : '')} value=${d.name} onInput=${e => up({ name: e.target.value })} />${E('name')}</label>
         <label class="field"><span class="lbl">Recipient’s mobile</span><span class=${'phone' + (touched && errs.phone ? ' bad' : '')}><span class="cc">+92</span><input inputmode="numeric" placeholder="300 1234567" value=${d.phone} onInput=${e => up({ phone: e.target.value.replace(/\D/g, '').slice(0, 11) })} /></span>${E('phone')}</label>
-        <label class="field"><span class="lbl">City</span><select class="inp" value=${d.city} onChange=${e => up({ city: e.target.value })}>${svc.gift.cities.map(c => html`<option value=${c}>${c}</option>`)}</select></label>
+        <label class="field"><span class="lbl">City</span><select class="inp" value=${d.city} onChange=${e => up({ city: e.target.value })}><${Options} items=${svc.gift.cities.map(c => [c, c])} /></select></label>
         <label class="field"><span class="lbl">Full address</span><textarea class=${'inp' + (touched && errs.address ? ' bad' : '')} rows="2" placeholder="House, street, area" value=${d.address} onInput=${e => up({ address: e.target.value })}></textarea>${E('address')}</label>
         <label class="field"><span class="lbl">Deliver by</span><input class=${'inp' + (touched && errs.deliverBy ? ' bad' : '')} type="date" min=${minDate} value=${d.deliverBy} onInput=${e => up({ deliverBy: e.target.value })} />
           ${E('deliverBy') || html`<div class="hint">Earliest ${dayName(minDate)}: each piece is made to order.</div>`}</label>
