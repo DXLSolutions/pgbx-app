@@ -32,3 +32,7 @@ test('the demo is at /demo and the address itself opens the real app', () => {
   const home = JSON.parse(read('vercel.json')).redirects.find(r => r.source === '/');
   assert.equal(home.destination, '/live');
 });
+
+test('dropdown options are drawn by Options, so the every-second redraw cannot close an open list', () => {
+  assert.equal(read('app.js').match(/<option\b/g).filter(Boolean).length, read('app.js').split('\n').filter(l => l.startsWith('const Options = ') || /^\/\/.*<option>/.test(l)).length);
+});
