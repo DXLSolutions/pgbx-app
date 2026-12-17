@@ -31,7 +31,7 @@ Phone app / web app / admin / dealer
 
 | Item | Location | Status |
 |---|---|---|
-| Code | GitHub `ateeqtrades/pgbx-app`, branch `claude/pgbx-mobile-prototype-xjq1vu` | Done. Public: make it private. Move to DXLSolutions once access works. |
+| Code | GitHub `DXLSolutions/pgbx-app` (private), branch `main`; changes come in through pull requests | Done. |
 | Ibrahim's code | GitHub `DXLSolutions/pgbx-frontend`, `DXLSolutions/pgbx-backend` | No access yet (see section 6) |
 | Hosting | Vercel project `pgbx-app` | Live: https://pgbx-app.vercel.app |
 | Firebase | Project `pgbx-ac0f5` (Blaze plan) | Android app registered, fingerprints added, push key in Vercel |
