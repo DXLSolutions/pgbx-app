@@ -1,5 +1,6 @@
 // Security primitives: session tokens, password hashing and two-factor codes. Node's crypto only, no dependencies.
 import crypto from 'node:crypto';
+import { promisify } from 'node:util';
 
 // Session tokens: 256 random bits. Only the SHA-256 hash is stored, so a database leak does not expose live sessions.
 export const newToken = () => crypto.randomBytes(32).toString('base64url');
@@ -23,6 +24,18 @@ export function verifyPassword(pw, stored) {
   const want = Buffer.from(hash, 'base64');
   const got = crypto.scryptSync(String(pw), Buffer.from(salt, 'base64'), want.length, { N: +n, r: +r, p: +p });
   return want.length === got.length && crypto.timingSafeEqual(want, got);
+}
+// The same without holding up other requests meanwhile (each check takes tens of milliseconds)
+const scrypt = promisify(crypto.scrypt);
+export async function hashPasswordAsync(pw) {
+  const salt = crypto.randomBytes(16);
+  return `scrypt$${N}$${R}$${P}$${salt.toString('base64')}$${(await scrypt(String(pw), salt, LEN, { N, r: R, p: P })).toString('base64')}`;
+}
+export async function verifyPasswordAsync(pw, stored) {
+  const [alg, n, r, p, salt, hash] = String(stored || '').split('$');
+  if (alg !== 'scrypt') return false;
+  const want = Buffer.from(hash, 'base64');
+  return crypto.timingSafeEqual(want, await scrypt(String(pw), Buffer.from(salt, 'base64'), want.length, { N: +n, r: +r, p: +p }));
 }
 export const newPassword = () => crypto.randomBytes(12).toString('base64url');
 

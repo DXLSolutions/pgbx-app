@@ -70,7 +70,7 @@ after the retention period, send pending push notifications); on a paid plan mak
 `api/rates.mjs` is a Vercel serverless function, so prices are set on the server, never on the phone (Rule 1, FR-R3).
 It fetches, with no API keys:
 
-- Spot prices for gold, silver, platinum, palladium and copper from [gold-api.com](https://gold-api.com) (fallback for gold and silver: goldprice.org)
+- Spot prices for gold, silver, platinum, palladium and copper from [gold-api.com](https://gold-api.com) (fallbacks for gold and silver: Swissquote's public quotes, then goldprice.org). All server instances share one answer, stored in the database and refreshed at most every 5 s, so the sources never block PGBX for asking too often
 - USD/PKR from [open.er-api.com](https://open.er-api.com) (fallback: fawazahmed0/currency-api), cached for 30 minutes
 
 It converts to PKR per tola (11.664 g) and per gram, applies the sample spread, prices all eleven products
@@ -88,7 +88,9 @@ Firebase Authentication (project `pgbx-ac0f5`) keeps the passwords and sends the
 password" emails. The app signs in with Firebase (`firebase-login.js`) and passes Firebase's signed ID token to
 `POST /api/v1/auth/login`; the server checks the signature, the project, the time and that the email is confirmed, then
 opens the PGBX session. Passwords never reach PGBX. Google and password logins with the same email reach the same account.
-The mobile number is an optional contact detail. Closing an account also deletes its Firebase login.
+Nobody gets in before opening the link in the
+confirmation email: the server refuses the login (`EMAIL_NOT_VERIFIED`) and ends sessions of accounts without a confirmed
+email. The app notices by itself when the link was opened. The mobile number is an optional contact detail. Closing an account also deletes its Firebase login.
 
 Switching it on (once):
 
@@ -477,3 +479,11 @@ Shown as "[To be confirmed by PGBX]" (open questions in Section 10 and related F
 - Dealer stock model (all eleven products at every dealer, or reservation with delivery)
 - Urdu at launch
 - Terms, privacy policy, Shariah approval and tax details on receipts (CMP-3, CMP-5, CMP-6, CMP-7)
+
+## Stress tests
+
+Both run on this computer only, never against the live server:
+
+* `TEST_POSTGRES_URL=postgres://user@127.0.0.1:5432/postgres node tests/stress/stress.mjs users=300 history=50000`: hundreds of
+  customers, support staff and dealers at once on several server processes, outages included, then a check of the books.
+* `node tests/e2e/monkey.mjs 7`: robots tapping at random through the app, also on a tiny screen and a failing connection.

@@ -8,7 +8,7 @@
 import { getDb } from './db.mjs';
 import * as sec from './security.mjs';
 import { login, turnstile, payments, kyc, push, firebaseConfig } from './providers.mjs';
-import { fetchLiveRates } from './rates.mjs';
+import { fetchLiveRates, priceFrom, sharedSpot } from './rates.mjs';
 import { ALLOWED_ORIGIN } from '../api/_origin.mjs';
 
 const TOLA = 11.664;
@@ -138,7 +138,7 @@ const audit = (db, actor, action, entity, id, data = {}) => db.query(`select aud
 // Staff opening a list of customers' personal data (identity checks, bank accounts, payments) is recorded once an hour
 const auditListOnce = async (db, staff, list) => {
   const actor = 'staff:' + staff.id;
-  if (!(await db.one(`select 1 from audit_log where actor = $1 and action = 'list.viewed' and entity_id = $2 and at > now() - interval '1 hour' limit 1`, [actor, list])))
+  if (!(await db.one(`select 1 from audit_log where entity = 'list' and entity_id = $2 and actor = $1 and action = 'list.viewed' and at > now() - interval '1 hour' limit 1`, [actor, list])))
     await audit(db, actor, 'list.viewed', 'list', list, {});
 };
 const settingsMap = async db => Object.fromEntries((await db.query(`select key, value from settings`)).map(r => [r.key, r.value]));
@@ -166,17 +166,9 @@ async function recordRates(db, d) {
   return db.one(`select fn_record_rates($1, $2, $3, $4, $5, $6) as id`, [d.metals.gold.buyTola, d.metals.gold.sellTola, d.metals.silver.buyTola, d.metals.silver.sellTola, d.metals.gold.source || 'live', usd]);
 }
 
-// The live sources are called at most every 5 s per server instance, however many requests arrive.
-const rateCache = new Map();
-function cachedRates(fetchRates, opts) {
-  if (fetchRates !== fetchLiveRates) return fetchRates(opts);   // tests and the dev server pass their own source
-  const key = JSON.stringify(opts), hit = rateCache.get(key);
-  if (hit && Date.now() - hit.at < 5000) return hit.p;
-  const p = fetchRates(opts); rateCache.set(key, { at: Date.now(), p });
-  p.catch(() => rateCache.delete(key));
-  if (rateCache.size > 50) rateCache.delete(rateCache.keys().next().value);
-  return p;
-}
+// The live sources are asked at most every 5 s by all server instances together (see sharedSpot)
+const liveSpot = sharedSpot();
+const cachedRates = async (db, fetchRates, opts) => (fetchRates === fetchLiveRates ? priceFrom(await liveSpot(db), opts) : fetchRates(opts));   // tests and the dev server pass their own source
 
 // Keep a recent rate snapshot: every price lock uses the server's own snapshot (Rule 1).
 async function ensureRates(db, fetchRates) {
@@ -184,7 +176,7 @@ async function ensureRates(db, fetchRates) {
   const stale = Number((await db.one(`select setting_int('rate_stale_seconds') as v`)).v);
   if (s && s.age < stale / 2) return s;
   const set = await settingsMap(db);
-  const d = await cachedRates(fetchRates, { spread: set.spread || undefined }).catch(() => null);
+  const d = await cachedRates(db, fetchRates, { spread: set.spread || undefined }).catch(() => null);
   if (!validRates(d) || !sourceFresh(d) || !plausible(d, s)) return s;   // the lock function refuses stale prices
   await recordRates(db, d);
   return db.one(`select *, 0 as age from rate_snapshots order by id desc limit 1`);
@@ -266,7 +258,7 @@ route('GET', '/products', {}, async ({ db, fetchRates }) => {
 route('GET', '/rates', {}, async ({ db, res, fetchRates }) => {
   const set = await settingsMap(db);
   const premiums = Object.fromEntries((await db.query(`select id, premium_pkr from products`)).map(r => [r.id, r.premium_pkr]));
-  const d = await cachedRates(fetchRates, { spread: set.spread || undefined, premiums }).catch(() => null);
+  const d = await cachedRates(db, fetchRates, { spread: set.spread || undefined, premiums }).catch(() => null);
   if (!validRates(d)) fail(502, 'RATES_DOWN', 'Live rates are unavailable right now.');
   if (!sourceFresh(d)) fail(502, 'RATES_STALE_SOURCE', 'Live rates are delayed right now. Buying is paused until they update.');
   const last = await db.one(`select *, extract(epoch from now() - fetched_at) as age from rate_snapshots order by id desc limit 1`);
@@ -293,12 +285,15 @@ route('GET', '/dealers', {}, async ({ db }) => {
 // Firebase checks the password or the Google account; the app sends its signed proof here. Test mode takes an email.
 route('POST', '/auth/login', {}, async ({ db, body, req, res }) => {
   if (login.mode === 'off') fail(503, 'LOGIN_OFF', 'Login isn’t available right now. Please try again later.');
-  await limit(db, 'login-ip:' + clientIp(req), 600, 30, 'Too many attempts from this device. Try again later.');
+  // Pakistan's mobile networks put thousands of customers behind one address, so this limit is wide. Guessing passwords is
+  // stopped by Firebase (nothing gets this far without its proof), and each account has its own limit below.
+  await limit(db, 'login-ip:' + clientIp(req), 600, 1000, 'Many people are logging in from your network right now. Try again in a few minutes.');
   if (!(await turnstile.verify(body.turnstileToken, clientIp(req)))) fail(400, 'HUMAN_CHECK', 'Please complete the check that you’re not a robot.');
   const who = await login.verify({ firebaseToken: str(body.firebaseToken, 4096), testEmail: str(body.testEmail, 200) });
   if (!who) fail(400, 'LOGIN_FAILED', 'We couldn’t confirm your login. Please try again.');
   // Without this, someone could open an account in another person's name by typing their address
   if (!who.verified) fail(403, 'EMAIL_NOT_VERIFIED', 'Confirm your email first: open the link we sent you, then log in.');
+  await limit(db, 'login-account:' + sec.hashToken(who.email), 600, 20, 'Too many logins to this account. Try again in a few minutes.');
   let { c, isNew } = await customerForLogin(db, who);
   if (c.status !== 'active') fail(403, 'ACCOUNT_INACTIVE', MESSAGES.ACCOUNT_INACTIVE[1]);
   if (c.auth_uid !== who.uid) {
@@ -341,10 +336,10 @@ route('POST', '/auth/pin', { auth: 'customer', allowLocked: false }, async ({ db
   if (SERVER_WEAK_PINS.has(pin)) fail(400, 'WEAK_PIN', 'That PIN is easy to guess. Choose a different one.');
   if (customer.pin_hash) {                                        // changing it: the current PIN is required, and wrong ones count
     const fails = await pinAttempt(db, customer);
-    if (!sec.verifyPassword(str(body.current, 4), customer.pin_hash)) return wrongPin(db, customer, fails);
+    if (!(await sec.verifyPasswordAsync(str(body.current, 4), customer.pin_hash))) return wrongPin(db, customer, fails);
   }
   const ok = await db.one(`update sessions set pin_hash = $2, pin_fails = 0, pin_wait_until = null, unlocked_until = now() + make_interval(mins => $3)
-    where token_hash = $1 and revoked_at is null returning 1 as ok`, [customer.token_hash, sec.hashPassword(pin), UNLOCK_MIN]);
+    where token_hash = $1 and revoked_at is null returning 1 as ok`, [customer.token_hash, await sec.hashPasswordAsync(pin), UNLOCK_MIN]);
   if (!ok) fail(401, 'SESSION_EXPIRED', 'Your session has ended. Log in again.');
   await audit(db, 'customer:' + customer.id, customer.pin_hash ? 'pin.changed' : 'pin.set', 'customer', customer.id, {});
   return { ok: true };
@@ -374,7 +369,7 @@ route('POST', '/auth/unlock', { auth: 'customer', allowLocked: true }, async ({ 
   if (!customer.pin_hash) return { ok: true, noPin: true };     // a session from before server PINs: the app asks for one
   const fails = await pinAttempt(db, customer);
   const bio = str(body.bioKey, 100);
-  const good = bio ? !!customer.bio_hash && sec.hashToken(bio) === customer.bio_hash : sec.verifyPassword(str(body.pin, 4), customer.pin_hash);
+  const good = bio ? !!customer.bio_hash && sec.hashToken(bio) === customer.bio_hash : await sec.verifyPasswordAsync(str(body.pin, 4), customer.pin_hash);
   if (!good) return wrongPin(db, customer, fails);
   const ok = await db.one(`update sessions set pin_fails = 0, pin_wait_until = null, unlocked_until = now() + make_interval(mins => $2)
     where token_hash = $1 and revoked_at is null returning 1 as ok`, [customer.token_hash, UNLOCK_MIN]);
@@ -445,7 +440,7 @@ route('PATCH', '/me/notifications', { auth: 'customer' }, async ({ db, customer,
 });
 
 // Strict YYYY-MM-DD that is a real calendar date
-const isoDate = v => { const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(v || ''); if (!m) return null; const d = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3])); return d.toISOString().slice(0, 10) === v ? d : null; };
+const isoDate = v => { const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(v || ''); if (!m) return null; const d = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3])); return !isNaN(d) && d.toISOString().slice(0, 10) === v ? d : null; };
 const ageOn = (d, now = new Date()) => (now - d) / (365.2425 * 864e5);
 const cnicFmt = c => `${c.slice(0, 5)}-${c.slice(5, 12)}-${c.slice(12)}`;
 
@@ -668,8 +663,7 @@ route('POST', '/payments/webhook', { webhook: true }, async ({ db, raw, body, re
 });
 
 route('GET', '/ledger', { auth: 'customer' }, async ({ db, customer, query }) => {
-  const from = /^\d{4}-\d{2}-\d{2}$/.test(query.from || '') ? query.from : '2000-01-01';
-  const to = /^\d{4}-\d{2}-\d{2}$/.test(query.to || '') ? query.to : '2999-12-31';
+  const from = isoDate(query.from) ? query.from : '2000-01-01', to = isoDate(query.to) ? query.to : '2999-12-31';   // real dates only
   const entries = await db.query(`select l.id, l.product_id, l.delta, l.reason, l.ref, l.unit_price_pkr, l.created_at from ledger l
     where customer_id = $1 and created_at >= $2::date and created_at < $3::date + 1 order by created_at limit 5000`, [customer.id, from, to]);
   const opening = await db.query(`select product_id, sum(delta)::int units from ledger where customer_id = $1 and created_at < $2::date group by 1 having sum(delta) <> 0`, [customer.id, from]);
@@ -1108,7 +1102,7 @@ route('POST', '/staff/login', {}, async ({ db, body, req, res }) => {
   const known = !!(await db.one(`select 1 from staff_known_addresses k join staff s on s.id = k.staff_id where s.email = $1 and k.address_hash = $2 and k.last_at > now() - interval '30 days'`, [email, where]));
   if (!known) await limit(db, 'staff-try:' + email, 900, 40, 'Too many sign-in attempts. Try again in 15 minutes.');
   const s = await db.one(`select * from staff where email = $1 and active`, [email]);
-  const ok = s ? sec.verifyPassword(str(body.password, 200), s.password_hash) : (sec.verifyPassword('x', DUMMY_HASH), false);  // one scrypt either way
+  const ok = s ? await sec.verifyPasswordAsync(str(body.password, 200), s.password_hash) : (await sec.verifyPasswordAsync('x', DUMMY_HASH), false);  // one scrypt either way
   if (!ok) {
     await audit(db, 'system', 'staff.login_failed', 'staff', /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ? email : '[not an email]', { ip: clientIp(req) });
     fail(401, 'BAD_LOGIN', 'Email or password is incorrect.');
@@ -1602,13 +1596,14 @@ const sandboxBlocked = () => process.env.VERCEL_ENV === 'production' && process.
   && (payments.sandbox || kyc.sandbox || login.mode === 'test');
 
 // Public routes are cheap to call, so each server instance limits them per address (in memory, no database write)
+const PUBLIC_PER_MIN = 3000;                                    // wide: one mobile-network address can be hundreds of phones
 const publicHits = new Map();
 function publicLimit(req) {
   const ip = clientIp(req), now = Date.now(), w = publicHits.get(ip) || { start: now, n: 0 };
   if (now - w.start > 60000) { w.start = now; w.n = 0; }
   w.n++; publicHits.set(ip, w);
   if (publicHits.size > 10000) for (const [k, v] of publicHits) if (now - v.start > 60000) publicHits.delete(k);
-  if (w.n > 240) fail(429, 'RATE_LIMITED', 'Too many requests. Please wait a minute.', { retryIn: Math.ceil((60000 - (now - w.start)) / 1000) });
+  if (w.n > PUBLIC_PER_MIN) fail(429, 'RATE_LIMITED', 'Too many requests. Please wait a minute.', { retryIn: Math.ceil((60000 - (now - w.start)) / 1000) });
 }
 
 // ---------- entry point ----------
@@ -1680,7 +1675,7 @@ export async function handle(req, res, opts = {}) {
     // Database constraint errors are the request's fault, not the server's: answer 409/400 instead of 500.
     if (e.code === '23505') return send(409, { error: 'ALREADY_EXISTS', message: 'That already exists. Use a different value.' });
     if (e.code === '23503') return send(400, { error: 'BAD_REFERENCE', message: 'Something this refers to doesn’t exist. Check the IDs and try again.' });
-    if (['22003', '22007', '22008', '22001', '23514', '23502'].includes(e.code)) return send(400, { error: 'BAD_VALUE', message: 'One of the values isn’t valid. Check it and try again.' });
+    if (['22003', '22007', '22008', '22001', '22021', '22P05', '23514', '23502'].includes(e.code)) return send(400, { error: 'BAD_VALUE', message: 'One of the values isn’t valid. Check it and try again.' });
     if (e.code === 'P0001' && code) { console.error('PGBX API unmapped code', code); return send(400, { error: code, message: 'That request couldn’t be completed. Check it and try again.' }); }
     console.error('PGBX API error', req.method, path, e.code || '', String(e.message || e).slice(0, 300));
     send(500, { error: 'SERVER', message: 'Something went wrong on our side. Please try again.' });

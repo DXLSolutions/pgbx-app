@@ -10,7 +10,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createMemoryDb } from '../server/memory-db.mjs';
 import { hashPassword, newTotpSecret, totp } from '../server/security.mjs';
-import { fetchLiveRates } from '../server/rates.mjs';
+import { fetchSpot, priceFrom } from '../server/rates.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PORT = Number(process.env.PORT || 8080);
@@ -22,13 +22,15 @@ const { default: historyHandler } = await import('../api/history.mjs');
 
 const db = await createMemoryDb();
 // Live prices when the rate sources are reachable; otherwise clearly marked sample prices so buying can still be tried.
-let warned = false;
+// The live sources are asked every 15 s at most (they block whoever asks too often); sample prices start from the last
+// live ones, because the server refuses sudden jumps.
+let warned = false, last = null, asked = 0;
 const fetchRates = async opts => {
-  const live = await fetchLiveRates(opts).catch(() => null);
-  if (live && live.ok) return live;
+  if (Date.now() - asked > 15000) { asked = Date.now(); const s = await fetchSpot(last).catch(() => null); if (s) last = s; }
+  if (last && Date.now() - asked < 15000 && Date.now() - Date.parse(last.at) < 20000) return priceFrom(last, opts);
   if (!warned) { console.log('Live rate sources unreachable: using SAMPLE prices for development.'); warned = true; }
-  const j = n => Math.round(n * (1 + (Math.random() - 0.5) * 0.002));
-  return { ok: true, usdPkr: { rate: 280, updatedAt: new Date().toISOString(), source: 'sample (dev)' }, metals: { gold: { buyTola: j(466560), sellTola: j(460000), source: 'sample (dev)', sourceUpdatedAt: new Date().toISOString() }, silver: { buyTola: j(6400), sellTola: j(6240), sourceUpdatedAt: new Date().toISOString() } } };
+  const at = new Date().toISOString(), q = usd => ({ usd: usd * (1 + (Math.random() - 0.5) * 0.002), updatedAt: at, source: 'sample (dev)' });
+  return priceFrom({ spot: { XAU: q(last ? last.spot.XAU.usd : 3680), XAG: q(last ? last.spot.XAG.usd : 43) }, fx: last ? last.fx : { rate: 280, updatedAt: at, source: 'sample (dev)' }, warnings: [], at }, opts);
 };
 // Sample staff for trying the admin panel and dealer app. Passwords and authenticator secrets are printed below.
 const staff = [

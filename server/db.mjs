@@ -3,7 +3,17 @@
 //   tests / dev -> PGlite (PostgreSQL compiled to WebAssembly, in memory): server/memory-db.mjs
 // Business rules live in SQL functions (supabase/migrations), so both engines behave the same.
 const INT8 = 20, JSON_OID = 114, JSONB_OID = 3802;
+const TEXT_ARRAY = 1009, UUID_ARRAY = 2951;
 const asJson = v => (typeof v === 'string' ? v : JSON.stringify(v));
+
+// Text and uuid arrays, written and read here (the driver would otherwise look the types up on every new connection, and
+// a connection cut during that lookup crashes the whole server process)
+const toArray = xs => (Array.isArray(xs) ? '{' + xs.map(x => (x === null || x === undefined ? 'null' : '"' + String(x).replace(/[\\"]/g, m => '\\' + m) + '"')).join(',') + '}' : xs);
+export function fromArray(s) {
+  const out = [];
+  for (const m of String(s).slice(1, -1).matchAll(/"((?:[^"\\]|\\.)*)"|([^,]+)/g)) out.push(m[1] !== undefined ? m[1].replace(/\\(.)/g, '$1') : m[2] === 'NULL' ? null : m[2]);
+  return out;
+}
 
 // Wraps an engine as { query(text, params) -> rows, one(text, params) -> row | null }
 export function wrap(run, close) {
@@ -29,14 +39,22 @@ export async function connectPostgres(url) {
   const sql = postgres(url, {
     max: 3, idle_timeout: 20, connect_timeout: 10, prepare: false,  // prepare:false for Supabase's transaction pooler
     connection: { statement_timeout: 10000 },                // no query may hold a connection for more than 10 s
+    fetch_types: false,                                      // see toArray
     ssl: /localhost|127\.0\.0\.1/.test(url) ? false : 'require',
     // Parameters go to postgres.js as they are: arrays stay arrays (for any($1::uuid[]) and the like) and objects are
     // sent as JSON. Text that is already JSON passes through unchanged instead of being encoded a second time.
     types: {
       bigint: { to: INT8, from: [INT8], serialize: String, parse: Number },
+      textArray: { to: TEXT_ARRAY, from: [TEXT_ARRAY], serialize: toArray, parse: fromArray },
+      uuidArray: { to: UUID_ARRAY, from: [UUID_ARRAY], serialize: toArray, parse: fromArray },
       json: { to: JSON_OID, from: [JSON_OID], serialize: asJson, parse: JSON.parse },
       jsonb: { to: JSONB_OID, from: [JSONB_OID], serialize: asJson, parse: JSON.parse },
     },
   });
-  return wrap((text, params) => sql.unsafe(text, params), () => sql.end());
+  return wrap(async (text, params) => {
+    const rows = await sql.unsafe(text, params);
+    // An answer cut off with the connection must never look like "nothing found" (it would log the customer out)
+    if (!rows.command) throw Object.assign(new Error('Database connection lost'), { code: 'CONNECTION_CLOSED' });
+    return rows;
+  }, () => sql.end());
 }
