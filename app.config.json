@@ -2,7 +2,7 @@
   "name": "PGBX",
   "fullName": "PGBX — Pakistan Gold Bullion Exchange",
   "appId": "com.dxl.pgbx",
-  "apiOrigin": "https://pgbx-app.vercel.app",
+  "apiOrigin": "https://pgbx-exchange.vercel.app",
   "version": "1.1.0",
   "build": 7,
   "termsVersion": "1.0"

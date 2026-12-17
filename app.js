@@ -39,7 +39,7 @@ const TBC = '[To be confirmed by PGBX]';
 // Fixed list only: a link must never be able to point the app at another server (phishing / fake prices).
 // Same origin first; the production host is the fallback for local static servers that have no /api.
 // Production: only the PGBX API, priced with PGBX's own spread and premiums (/api/v1/rates).
-const API_BASES = LIVE ? [Live.API_ROOT.replace(/\/api\/v1$/, '')] : [...new Set(['', 'https://pgbx-app.vercel.app'])];
+const API_BASES = LIVE ? [Live.API_ROOT.replace(/\/api\/v1$/, '')] : [...new Set(['', 'https://pgbx-exchange.vercel.app'])];
 const API_URLS = LIVE ? [Live.API_ROOT + '/rates'] : API_BASES.map(b => b + '/api/rates');
 const KYC_START = !LIVE && params.get('kyc') === 'done' ? 'verified' : 'none';   // ?kyc=done skips identity verification
 let DAY_LIMIT = 1500000;                   // FR-B6: per-day purchase limit in PKR (sample; production: from the server)

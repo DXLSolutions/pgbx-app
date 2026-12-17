@@ -1,6 +1,6 @@
 // Customer walkthrough of the production app (/live) on a phone-sized screen, against the local dev server.
 // Run: node tests/e2e/walkthrough.mjs [shotsDir]     (needs Playwright with Chromium; not part of npm test)
-// The production build calls https://pgbx-app.vercel.app; those calls are sent to the local server instead.
+// The production build calls https://pgbx-exchange.vercel.app; those calls are sent to the local server instead.
 // Two runs: login switched on (test mode: any email) and login not switched on (no Firebase settings), where the app must say
 // so plainly instead of blaming the customer's connection.
 import { spawn } from 'node:child_process';

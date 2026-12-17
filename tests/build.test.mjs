@@ -22,3 +22,13 @@ test('the production bundle (live/app.js) was built from the current sources', (
   assert.match(head, new RegExp('source ' + hash), 'run npm run build:app');
   assert.doesNotMatch(fs.readFileSync('live/app.js', 'utf8'), /\?start=home|kyc=done|Demo PIN/, 'demo shortcuts left in the production bundle');
 });
+
+test('the demo is at /demo and the address itself opens the real app', () => {
+  const demo = read('demo/index.html');
+  assert.equal(style('demo/index.html'), style('index.html'), 'run npm run build:app');
+  assert.equal(body('demo/index.html').replace('src="/app.js"', 'src="app.js"'), body('index.html'), 'run npm run build:app');
+  assert.match(demo, /content="demo"/);
+  assert.doesNotMatch(demo, /(src|href)="(?!\/|https:|#)[^"]*\.(js|css)"/, 'every file needs an absolute address at /demo');
+  const home = JSON.parse(read('vercel.json')).redirects.find(r => r.source === '/');
+  assert.equal(home.destination, '/live');
+});

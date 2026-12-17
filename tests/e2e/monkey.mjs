@@ -36,10 +36,10 @@ async function robot(name, { url, width, height, flaky, seed }) {
   page.on('dialog', d => d.dismiss().catch(() => {}));
   ctx.on('page', p => { if (p !== page) p.close().catch(() => {}); });
   page.on('response', r => { if (r.status() >= 500 && !offline) problem('server error', `${r.status()} ${r.request().method()} ${new URL(r.url()).pathname.replace(/[0-9a-f-]{36}/g, ':id')}`); });
-  // the production build calls pgbx-app.vercel.app; nothing may leave this machine
+  // the production build calls pgbx-exchange.vercel.app; nothing may leave this machine
   await page.route(u => !/^(127\.0\.0\.1|localhost)$/.test(u.hostname) && /^http/.test(u.protocol), async route => {
     const u = new URL(route.request().url());
-    if (u.hostname !== 'pgbx-app.vercel.app') return route.abort();
+    if (u.hostname !== 'pgbx-exchange.vercel.app') return route.abort();
     const r = await route.fetch({ url: `http://127.0.0.1:${PORT}${u.pathname}${u.search}` }).catch(() => null);
     return r ? route.fulfill({ response: r }) : route.abort();
   });
