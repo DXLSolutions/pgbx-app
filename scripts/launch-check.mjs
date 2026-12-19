@@ -34,7 +34,7 @@ else {
 if (!env('GOOGLE_WEB_CLIENT_ID')) warn('GOOGLE_WEB_CLIENT_ID is missing: the Android app hides "Continue with Google".');
 if (env('AUTH_TEST_MODE') === '1') block('AUTH_TEST_MODE=1: anyone could log in as any email. Remove it.');
 if (env('ALLOW_SANDBOX') === '1') block('ALLOW_SANDBOX=1: test payments and identity checks would be allowed. Remove it.');
-if (!env('PAYMENT_PROVIDER')) block('No payment provider (PAYMENT_PROVIDER): customers can’t pay.');
+if (!env('PAYMENT_PROVIDER') || env('PAYMENT_PROVIDER') === 'whatsapp') ok(`In-app payment off: customers pay PGBX staff on WhatsApp (+${(env('PAYMENT_WHATSAPP') || '923033521555').replace(/\D/g, '')}) and staff record it in the admin panel.`);
 else if (env('PAYMENT_PROVIDER') === 'sandbox') block('PAYMENT_PROVIDER=sandbox: payments are simulated.');
 else if (!env('PAYMENT_WEBHOOK_SECRET')) block('PAYMENT_WEBHOOK_SECRET is missing: payment confirmations can’t be verified.');
 else ok(`Payment provider ${env('PAYMENT_PROVIDER')} with a signed webhook.`);

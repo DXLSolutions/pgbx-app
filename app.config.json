@@ -4,6 +4,6 @@
   "appId": "com.dxl.pgbx",
   "apiOrigin": "https://pgbx-exchange.vercel.app",
   "version": "1.1.0",
-  "build": 9,
+  "build": 10,
   "termsVersion": "1.0"
 }

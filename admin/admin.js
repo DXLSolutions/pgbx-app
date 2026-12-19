@@ -13,7 +13,7 @@ const byProduct = (a, b) => ORDER.indexOf(a.product_id) - ORDER.indexOf(b.produc
 
 // [id, label, roles that can open it]; without roles: administrators and operations
 const SECTIONS = [
-  ['overview', 'Overview'], ['chats', 'Rate chats', ['admin', 'support']], ['kyc', 'Identity checks'], ['orders', 'Orders'], ['appraisals', 'Doorstep appraisals'], ['gifts', 'Gift orders'],
+  ['overview', 'Overview'], ['chats', 'Rate chats', ['admin', 'support']], ['payments', 'WhatsApp payments'], ['kyc', 'Identity checks'], ['orders', 'Orders'], ['appraisals', 'Doorstep appraisals'], ['gifts', 'Gift orders'],
   ['micro', '$1 gold & tola lots'], ['barsales', 'Bar sell-backs'], ['refunds', 'Refunds'], ['customers', 'Customers'], ['support', 'Support'], ['dealers', 'Dealers & stock'],
   ['products', 'Products & premiums'], ['reconciliation', 'Reconciliation'], ['settings', 'Settings'], ['audit', 'Audit log'], ['staff', 'Staff', ['admin']],
 ];
@@ -50,6 +50,7 @@ function Overview({ me }) {
   return html`<${Head} title="Overview" sub="Today at a glance"><button class="btn sm sec" onClick=${load.reload}>Refresh</button></${Head}>
     <${Screen} load=${load}>${d => html`<div class="stack">
       <div class="grid g4">
+        <a class=${'card stat' + (d.payments_waiting ? ' attn' : '')} href="#payments" style="text-decoration:none;color:inherit"><div class="k">WhatsApp payments to record</div><div class="v">${d.payments_waiting ?? 0}</div></a>
         <a class=${'card stat' + (d.kyc_review ? ' attn' : '')} href="#kyc" style="text-decoration:none;color:inherit"><div class="k">Identity checks to review</div><div class="v">${d.kyc_review}</div></a>
         <a class=${'card stat' + (d.flagged_orders ? ' attn' : '')} href="#orders" style="text-decoration:none;color:inherit"><div class="k">Orders needing operations</div><div class="v">${d.flagged_orders}</div></a>
         <a class=${'card stat' + (d.appraisals_to_assign ? ' attn' : '')} href="#appraisals" style="text-decoration:none;color:inherit"><div class="k">Appraisals to assign</div><div class="v">${d.appraisals_to_assign ?? 0}</div></a>
@@ -93,6 +94,39 @@ function Kyc({ toast }) {
       <label class="f"><span>Reason (kept in the audit log)</span><input class="in" value=${reason} onInput=${e => setReason(e.target.value)} placeholder="Optional for a pass, required for a fail" /></label>
       <div class="row" style="justify-content:flex-end"><button class="btn sec" onClick=${() => setDeciding(null)}>Cancel</button>
         <${Act} cls="btn danger" disabled=${!reason.trim()} run=${() => decide('failed')}>Fail</${Act}><${Act} run=${() => decide('passed')}>Verify</${Act}></div>
+    </${Modal}>`}`;
+}
+
+// ---------- WhatsApp payments ----------
+// In-app payment is off: customers pay PGBX staff on WhatsApp and staff record the payment here, which credits the
+// customer's account exactly as a payment provider would.
+const PAY_KIND = { order: 'Gold/silver order', micro: '$1 gold', appraisal: 'Doorstep appraisal', gift: 'Gift order' };
+function Payments({ toast }) {
+  const load = useLoad('/admin/payments');
+  const [rec, setRec] = useState(null);
+  const [amount, setAmount] = useState('');
+  const [reference, setReference] = useState('');
+  const open = p => { setAmount(String(p.amount_pkr)); setReference(''); setRec(p); };
+  const record = () => settled(api('/admin/payments/confirm', { method: 'POST', body: { kind: rec.kind, id: rec.id, amount_pkr: Number(amount), reference } }), r => {
+    toast(['credited', 'booked', 'placed'].includes(r.status) ? 'Payment recorded. The customer’s account is updated.' : 'Payment recorded. It needs operations (late or different amount): see Orders or Refunds.');
+    setRec(null); load.reload();
+  }, setRec, load, toast);
+  const late = rec && !rec.waiting;
+  return html`<${Head} title="WhatsApp payments" sub=${'Customers pay PGBX staff on WhatsApp' + (load.data && load.data.whatsapp ? ' (' + load.data.whatsapp + ')' : '') + '. Record each payment once the money is in the PGBX account.'}>
+      <button class="btn sm sec" onClick=${load.reload}>Refresh</button></${Head}>
+    <${Screen} load=${load}>${d => html`<${Card}><${Table} head=${['Reference', 'For', 'Customer', '#Amount', 'Pay by', '']} empty="No payments waiting." rows=${d.payments.map(p => html`<tr>
+      <td class="mono small">${p.ref}</td><td class="small">${PAY_KIND[p.kind]}</td><td>${p.name || '—'}<div class="muted small">${contactOf(p)}</div></td>
+      <td class="r num">${pkr(p.amount_pkr)}</td><td class="small">${p.waiting ? when(p.due_at) : html`<${Tag} s=${p.status === 'pending_payment' ? 'expired' : p.status} />`}</td>
+      <td class="r"><button class=${'btn sm' + (p.waiting ? '' : ' sec')} onClick=${() => open(p)}>Record payment</button></td></tr>`)} /></${Card}>
+      <p class="muted small">Match the reference the customer sends on WhatsApp. Lapsed items stay here for a day: recording one sends it to Orders or Refunds for a decision instead of crediting it.</p>`}</${Screen}>
+    ${rec && html`<${Modal} title="Record payment" onClose=${() => setRec(null)}>
+      <dl class="kv" style="margin-bottom:16px"><dt>Reference</dt><dd class="mono">${rec.ref}</dd><dt>For</dt><dd>${PAY_KIND[rec.kind]}</dd><dt>Customer</dt><dd>${rec.name || '—'} · ${contactOf(rec)}</dd><dt>Amount due</dt><dd>${pkr(rec.amount_pkr)}</dd></dl>
+      ${late && html`<div class="note warn" style="margin-bottom:12px">The payment window has passed. Recording it won’t credit the customer; it goes to operations to credit or refund.</div>`}
+      <p class="muted small">Record only after the money shows in the PGBX bank or wallet account. A different amount is held for operations, never credited.</p>
+      <label class="f"><span>Amount received (Rs)</span><input class="in" inputmode="numeric" value=${amount} onInput=${e => setAmount(e.target.value.replace(/\D/g, ''))} /></label>
+      <label class="f"><span>Bank or wallet transaction reference</span><input class="in" value=${reference} onInput=${e => setReference(e.target.value)} /></label>
+      <div class="row" style="justify-content:flex-end"><button class="btn sec" onClick=${() => setRec(null)}>Cancel</button>
+        <${Act} disabled=${!(Number(amount) > 0) || reference.trim().length < 3} run=${record}>Record payment</${Act}></div>
     </${Modal}>`}`;
 }
 
@@ -865,10 +899,10 @@ function Admin() {
   if (me.mustChangePassword) return html`<${ChangePassword} forced=${true} onDone=${passwordChanged} onSignOut=${signOut} />`;
   // Every confirmation also refreshes the counts in the menu, so a handled item stops showing as waiting.
   const show = (text, err) => { showToast(text, err); if (!err) counts.reload(); };
-  const badge = { kyc: counts.data?.kyc_review, orders: counts.data?.flagged_orders, support: counts.data?.support_open, appraisals: counts.data?.appraisals_to_assign,
+  const badge = { payments: counts.data?.payments_waiting, kyc: counts.data?.kyc_review, orders: counts.data?.flagged_orders, support: counts.data?.support_open, appraisals: counts.data?.appraisals_to_assign,
     micro: (counts.data?.lots_to_settle || 0) + (counts.data?.payouts_pending || 0), refunds: counts.data?.refunds_due, chats: counts.data?.chats_waiting, barsales: counts.data?.bar_sales_pending };
   const props = { me, toast: show, refreshCounts: counts.reload };
-  const views = { overview: Overview, kyc: Kyc, orders: Orders, appraisals: Appraisals, gifts: Gifts, micro: Micro, chats: Chats, barsales: BarSales, refunds: Refunds, customers: Customers, support: Support, dealers: Dealers, products: Products, reconciliation: Reconciliation, settings: Settings, audit: Audit, staff: Staff };
+  const views = { overview: Overview, payments: Payments, kyc: Kyc, orders: Orders, appraisals: Appraisals, gifts: Gifts, micro: Micro, chats: Chats, barsales: BarSales, refunds: Refunds, customers: Customers, support: Support, dealers: Dealers, products: Products, reconciliation: Reconciliation, settings: Settings, audit: Audit, staff: Staff };
   const allowed = k => { const s = SECTIONS.find(x => x[0] === k); return s && canOpen(s, me.role); };
   const home = me.role === 'support' ? Chats : Overview;
   const View = section === 'customers' && id && allowed('customers') ? null : allowed(section) ? views[section] : home;   // no role opens other sections by URL
