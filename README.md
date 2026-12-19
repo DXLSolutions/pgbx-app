@@ -197,7 +197,8 @@ The full list, including the demo, build and local development variables, is in 
 | `FIREBASE_WEB_CONFIG` | Customer login: the Firebase web app's public config, as JSON (see above). | No login in production |
 | `GOOGLE_WEB_CLIENT_ID` | Google login in the Android app (public ID, see above). | The Android app hides Google login |
 | `TURNSTILE_SITE_KEY`, `TURNSTILE_SECRET` | Cloudflare human check before a code is sent | Skipped |
-| `PAYMENT_PROVIDER`, `PAYMENT_WEBHOOK_SECRET` | Payment provider and its webhook signing secret. The provider adapter (`server/providers.mjs`) is written once PGBX chooses one. | No payments |
+| `PAYMENT_PROVIDER`, `PAYMENT_WEBHOOK_SECRET` | Payment provider and its webhook signing secret. The provider adapter (`server/providers.mjs`) is written once PGBX chooses one. | `whatsapp`: no in-app payment. Paying opens WhatsApp with PGBX staff; staff record each payment in the admin panel (WhatsApp payments), which credits the customer |
+| `PAYMENT_WHATSAPP` | Staff WhatsApp number for payments, international format (`923001234567`) | `923033521555` |
 | `KYC_PROVIDER`, `KYC_WEBHOOK_SECRET` | Identity verification provider | No identity checks |
 | `FCM_SERVICE_ACCOUNT` | Firebase service account JSON for push to Android and iOS | Notifications stay in the app |
 | `SITE_PASSWORD` | Password screen in front of the whole site (see above) | Site open |

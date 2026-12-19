@@ -46,6 +46,9 @@ let DAY_LIMIT = 1500000;                   // FR-B6: per-day purchase limit in P
 let MIN_PURCHASE = null;
 // Every purchase and sale needs a final rate confirmed by PGBX support in chat (production: from the server; demo: ?ratechat=0 shows instant prices)
 let RATE_CHAT = LIVE || params.get('ratechat') !== '0';
+// Production with in-app payment off: paying opens WhatsApp with PGBX staff, who record the payment (server config)
+let WA_PAY = false;
+const payLabel = amount => WA_PAY ? `Pay ${amount} on WhatsApp` : `Pay ${amount}`;
 // Production: limits come from the PGBX settings, so the app and the server always agree
 function applyLimits(l) {
   if (!l) return;
@@ -1381,7 +1384,7 @@ function ConfirmedRate({ S, A, chat, conf }) {
   if (conf.status === 'used') return html`<div class="conf-card used"><${Icon} n="check" c="sm"/><span>Done at the confirmed rate${conf.usedRef ? html` · <span class="mono">${conf.usedRef}</span>` : ''}.</span></div>`;
   if (conf.status !== 'valid') return null;
   if (!left) return html`<div class="conf-card expired"><${Icon} n="clock" c="sm"/><span>The confirmed rate (${fmt(conf.total)}) has expired. Ask here for a new one.</span></div>`;
-  const label = { buy_bars: `Pay ${fmt(conf.total)}`, buy_micro: `Pay ${fmt(conf.total)}`, gift: `Pay ${fmt(conf.total)}`, sell_micro: `Sell for ${fmt(conf.total)}`, sell_bars: `Sell for ${fmt(conf.total)}` }[chat.kind];
+  const label = { buy_bars: payLabel(fmt(conf.total)), buy_micro: payLabel(fmt(conf.total)), gift: payLabel(fmt(conf.total)), sell_micro: `Sell for ${fmt(conf.total)}`, sell_bars: `Sell for ${fmt(conf.total)}` }[chat.kind];
   const go = () => A.useRate(chat, conf, cleanIban);
   return html`<div class="conf-card" role="region" aria-label="Confirmed rate">
     <div class="between"><span class="small"><b>Final rate confirmed</b>${conf.note ? ' · ' + conf.note : ''}</span><span class="tag success" role="timer">${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')} left</span></div>
@@ -1564,6 +1567,12 @@ const METHODS = [
   { id: 'card', icon: 'card', name: 'Debit or credit card', sub: 'Card details are never stored in the app' },
   { id: 'mwallet', icon: 'phone', name: 'Mobile wallet', sub: 'Pay from your mobile wallet' },
 ];
+function PayMethods({ S, A }) {
+  if (WA_PAY) return html`<${Notice} kind="plain" icon="wa" title="Pay PGBX staff on WhatsApp">Tapping Pay opens WhatsApp with your reference and amount. PGBX staff send you the bank or wallet details, and once your payment arrives they confirm it and it shows in your account.</${Notice}>`;
+  return html`<div class="group inset" role="radiogroup" aria-label="Payment method">
+    ${METHODS.map(m => html`<button class="row" onClick=${() => A.set({ method: m.id })} role="radio" aria-checked=${S.method === m.id}><span class="ri"><${Icon} n=${m.icon} c="sm"/></span><div class="rt"><b>${m.name}</b><span>${m.sub}</span></div><${Radio} on=${S.method === m.id} /></button>`)}
+  </div>`;
+}
 function PayScreen({ S, A }) {
   const lines = S.checkout; const prices = S.lock.prices;
   const total = linesTotal(lines, prices);
@@ -1581,11 +1590,7 @@ function PayScreen({ S, A }) {
       ${conf && html`<${RateNotice} S=${S} A=${A} confirmed=${conf} />`}
       <section class="sec">
         <div class="sec-h"><h3>Pay with</h3></div>
-        <div class="group inset" role="radiogroup" aria-label="Payment method">
-          ${METHODS.map(m => html`<button class="row" onClick=${() => A.set({ method: m.id })} role="radio" aria-checked=${S.method === m.id}>
-            <span class="ri"><${Icon} n=${m.icon} c="sm"/></span><div class="rt"><b>${m.name}</b><span>${m.sub}</span></div><${Radio} on=${S.method === m.id} />
-          </button>`)}
-        </div>
+        <${PayMethods} S=${S} A=${A} />
       </section>
       <${Notice} kind="plain" icon="shield">Metal is added to your wallet as soon as PGBX confirms your payment. If anything goes wrong, PGBX completes the order or refunds you.</${Notice}>
       ${S.offline && html`<${Notice} kind="warning" icon="wifiOff" title="You’re offline">Connect to the internet to pay. Your order is kept on this screen.</${Notice}>`}
@@ -1598,7 +1603,7 @@ function PayScreen({ S, A }) {
       </${Demo}>
     </div>
     <${ActionBar}>
-      <button class="btn btn-primary" disabled=${(S.stale && !conf) || S.paying || over || S.offline || S.lock.pending || !left} onClick=${A.pay}>${S.paying ? html`<span class="spin"></span> Processing` : S.lock.pending ? html`<span class="spin"></span> Getting the latest price` : html`<${Icon} n="lock" c="sm"/> Pay ${fmt(total)}`}</button>
+      <button class="btn btn-primary" disabled=${(S.stale && !conf) || S.paying || over || S.offline || S.lock.pending || !left} onClick=${A.pay}>${S.paying ? html`<span class="spin"></span> Processing` : S.lock.pending ? html`<span class="spin"></span> Getting the latest price` : html`<${Icon} n="lock" c="sm"/> ${payLabel(fmt(total))}`}</button>
     </${ActionBar}>
   </div>`;
 }
@@ -1635,7 +1640,7 @@ function Receipt({ S, A, oid, showBack }) {
   const flagged = o.status === 'flagged' || o.status === 'pending';
   const ended = ['refunded', 'failed', 'expired'].includes(o.status);
   const paid = o.status === 'credited' || o.status === 'flagged';
-  const HEAD = { pending: ['Waiting for your payment', 'Your order is reserved while you complete the payment. The metal is added as soon as PGBX receives it.'],
+  const HEAD = { pending: ['Waiting for your payment', WA_PAY ? 'Your order is reserved while you pay PGBX staff on WhatsApp. The metal is added as soon as they confirm your payment.' : 'Your order is reserved while you complete the payment. The metal is added as soon as PGBX receives it.'],
     refunded: ['Order refunded', 'PGBX refunded this order to your payment method.'], failed: ['Payment didn’t go through', 'No money was taken. You can try again from the product.'],
     expired: ['Order expired', 'The payment wasn’t completed in time, so the order was cancelled.'] };
   const share = async () => {
@@ -2670,14 +2675,12 @@ function AppraisalBook({ S, A }) {
         </div></section>
       <${Notice} kind="plain" icon="shield"><b>Your safety</b>After booking you get a 4-digit visit code. The goldsmith says it at your door; don’t open for anyone who can’t. They wear a PGBX card and never take your jewellery away.</${Notice}>
       <section class="sec"><div class="sec-h"><h3>Pay the visit fee with</h3></div>
-        <div class="group inset" role="radiogroup" aria-label="Payment method">
-          ${METHODS.map(m => html`<button class="row" onClick=${() => A.set({ method: m.id })} role="radio" aria-checked=${S.method === m.id}><span class="ri"><${Icon} n=${m.icon} c="sm"/></span><div class="rt"><b>${m.name}</b><span>${m.sub}</span></div><${Radio} on=${S.method === m.id} /></button>`)}
-        </div>
+        <${PayMethods} S=${S} A=${A} />
         <p class="foot">Free cancellation up to ${svc.appraisal.freeCancelHours} hours before the visit.${LIVE ? '' : ' Fee and cancellation terms are samples.'}</p></section>
       ${S.offline && html`<${Notice} kind="warning" icon="wifiOff" title="You’re offline">Connect to the internet to book.</${Notice}>`}
     </div>
     <${ActionBar} label="Visit fee" amount=${fmt(svc.appraisal.feePkr)}>
-      <button class="btn btn-primary" disabled=${S.paying || S.offline} onClick=${pay}>${S.paying ? html`<span class="spin"></span> Booking` : html`<${Icon} n="lock" c="sm"/> Pay ${fmt(svc.appraisal.feePkr)} and book`}</button>
+      <button class="btn btn-primary" disabled=${S.paying || S.offline} onClick=${pay}>${S.paying ? html`<span class="spin"></span> Booking` : html`<${Icon} n="lock" c="sm"/> ${WA_PAY ? `Book and pay ${fmt(svc.appraisal.feePkr)} on WhatsApp` : `Pay ${fmt(svc.appraisal.feePkr)} and book`}`}</button>
     </${ActionBar}>
   </div>`;
 }
@@ -2790,14 +2793,12 @@ function GiftNew({ S, A }) {
       </div></section>
       <${RateNotice} S=${S} A=${A} />
       <section class="sec"><div class="sec-h"><h3>Pay with</h3></div>
-        <div class="group inset" role="radiogroup" aria-label="Payment method">
-          ${METHODS.map(m => html`<button class="row" onClick=${() => A.set({ method: m.id })} role="radio" aria-checked=${S.method === m.id}><span class="ri"><${Icon} n=${m.icon} c="sm"/></span><div class="rt"><b>${m.name}</b><span>${m.sub}</span></div><${Radio} on=${S.method === m.id} /></button>`)}
-        </div></section>
+        <${PayMethods} S=${S} A=${A} /></section>
       ${S.stale && html`<${StaleBanner} S=${S}/>`}
       ${S.offline && html`<${Notice} kind="warning" icon="wifiOff" title="You’re offline">Connect to the internet to order.</${Notice}>`}
     </div>
     <${ActionBar} label=${RATE_CHAT ? 'Total (indicative)' : 'Total'} amount=${fmt(price.total)}>
-      <button class="btn btn-primary" disabled=${S.paying || S.offline || S.stale} onClick=${pay}>${S.paying ? html`<span class="spin"></span> Placing order` : RATE_CHAT ? html`<${Icon} n="chat" c="sm"/> Get final rate via chat` : html`<${Icon} n="lock" c="sm"/> Pay ${fmt(price.total)}`}</button>
+      <button class="btn btn-primary" disabled=${S.paying || S.offline || S.stale} onClick=${pay}>${S.paying ? html`<span class="spin"></span> Placing order` : RATE_CHAT ? html`<${Icon} n="chat" c="sm"/> Get final rate via chat` : html`<${Icon} n="lock" c="sm"/> ${payLabel(fmt(price.total))}`}</button>
     </${ActionBar}>
   </div>`;
 }
@@ -3008,6 +3009,7 @@ function App() {
     set({ authCfg: { checked: false } });
     Live.config().then(c => {
       applyLimits(c.limits);
+      WA_PAY = !!(c.payments && c.payments.provider === 'whatsapp');
       const on = !!c.live && !!c.login && c.login.mode !== 'off';
       set({ authCfg: on ? { checked: true, test: c.login.mode === 'test', google: Live.googleReady() } : { checked: true, unreachable: true, notReady: true } });
     }, () => set({ authCfg: { checked: true, unreachable: true } }));
@@ -3485,7 +3487,7 @@ function App() {
           await sync(); set(back);
           const txns = (lastSync.current && lastSync.current.micro && lastSync.current.micro.txns || []).filter(t => t.orderRef === o.ref);
           if (txns.length && txns.every(t => t.status === 'credited')) done(txns.reduce((a, t) => a + t.grams, 0));
-          else toast('Waiting for your payment. Your gold is added as soon as PGBX receives it.');
+          else toast(WA_PAY ? 'Complete the payment with PGBX staff on WhatsApp. Your gold is added once they confirm it.' : 'Waiting for your payment. Your gold is added as soon as PGBX receives it.');
           Live.microQuote().then(x => set({ microQuote: x }), () => {});
         }, e => { set(back); liveFail(e); });
         return;

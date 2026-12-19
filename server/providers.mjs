@@ -5,6 +5,8 @@
 //                                         GOOGLE_WEB_CLIENT_ID (public; Google login in the Android app)           (test: AUTH_TEST_MODE=1, any email)
 //   Human check       Cloudflare Turnstile TURNSTILE_SITE_KEY, TURNSTILE_SECRET                              (optional; skipped when unset)
 //   Payments          PAYMENT_PROVIDER + PAYMENT_WEBHOOK_SECRET (HMAC-SHA256 signed webhooks)                 (test: PAYMENT_PROVIDER=sandbox)
+//                     Unset or "whatsapp": no in-app payment; the customer pays PGBX staff on WhatsApp (PAYMENT_WHATSAPP,
+//                     default the PGBX number) and staff record it in the admin panel (WhatsApp payments)
 //   Identity checks   KYC_PROVIDER + KYC_WEBHOOK_SECRET                                                       (test: KYC_PROVIDER=sandbox)
 //   Push              Firebase Cloud Messaging (Android and iOS) FCM_SERVICE_ACCOUNT (JSON)                    (unset: notifications stay in the app)
 import crypto from 'node:crypto';
@@ -108,12 +110,21 @@ export const turnstile = {
 // ---------- payments ----------
 // A real provider integration implements createIntent() (returns what the app needs to open the payment page) and
 // posts signed results to /api/v1/payments/webhook. The sandbox lets development and tests complete payments directly.
+const WA_WHAT = { order: 'my gold/silver order', micro: 'my $1 gold order', appraisal: 'my doorstep appraisal booking', gift: 'my gift order' };
 export const payments = {
-  get provider() { return env('PAYMENT_PROVIDER') || null; },
+  get provider() { return env('PAYMENT_PROVIDER') || 'whatsapp'; },
   get sandbox() { return this.provider === 'sandbox'; },
+  get whatsapp() { return this.provider === 'whatsapp'; },
+  get whatsappNumber() { return (env('PAYMENT_WHATSAPP') || '923033521555').replace(/\D/g, ''); },
   get webhookSecret() { return env('PAYMENT_WEBHOOK_SECRET') || null; },
+  // order: { id, kind ('order' when absent), ref, total_pkr }
   async createIntent(order) {
     if (this.sandbox) return { provider: 'sandbox', ref: 'sbx-' + order.id, action: { type: 'sandbox' } };
+    if (this.whatsapp) {
+      // The app opens this like a provider's payment page; build 9 already handles { type: 'redirect' }
+      const text = `Assalam o Alaikum PGBX, I want to pay for ${WA_WHAT[order.kind || 'order']} ${order.ref}: Rs ${Number(order.total_pkr).toLocaleString('en-US')}. Please send me the payment details.`;
+      return { provider: 'whatsapp', ref: order.ref, action: { type: 'redirect', url: `https://wa.me/${this.whatsappNumber}?text=${encodeURIComponent(text)}` } };
+    }
     if (!this.provider) { const e = new Error('Payments aren’t available yet.'); e.status = 503; e.expose = true; throw e; }
     // Provider-specific: create the payment with the provider and return its redirect or SDK token.
     const e = new Error(`Payment provider "${this.provider}" is not implemented yet.`); e.status = 503; e.expose = true; throw e;

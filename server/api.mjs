@@ -568,7 +568,7 @@ async function expireNow(db) {
 // If the payment provider can't start a payment, the order or booking is closed at once instead of holding the
 // customer's limit or a visit slot until it expires.
 async function startPayment(db, kind, row) {
-  try { return await (kind === 'order' ? payments.createIntent(row) : payments.createIntent({ id: row.id, kind, total_pkr: row.fee_pkr ?? row.total_pkr })); }
+  try { return await payments.createIntent({ id: row.id, kind, ref: kind === 'order' ? row.receipt_no : row.ref, total_pkr: row.fee_pkr ?? row.total_pkr }); }
   catch (e) {
     if (kind === 'order') await db.query(`update orders set status = 'failed', note = 'Payment could not be started' where id = $1 and status = 'pending_payment'`, [row.id]);
     else if (kind === 'micro') {
@@ -1189,7 +1189,9 @@ route('GET', '/admin/overview', ops, async ({ db }) => ({
     (select count(*)::int from refunds where status = 'due') refunds_due,
     (select count(*)::int from bar_sales where status = 'pending_payout') bar_sales_pending,
     (select count(*)::int from rate_chats where status in ('open', 'confirmed') and last_customer_at > coalesce(staff_read_at, 'epoch')) chats_waiting,
-    (select count(*)::int from support_requests where status = 'open') support_open`)),
+    (select count(*)::int from support_requests where status = 'open') support_open,
+    ((select count(*) from orders where status = 'pending_payment') + (select count(*) from micro_orders where status = 'pending_payment')
+      + (select count(*) from appraisals where status = 'pending_payment') + (select count(*) from gift_orders where status = 'pending_payment'))::int payments_waiting`)),
   rates: await db.one(`select gold_buy_tola, gold_sell_tola, silver_buy_tola, silver_sell_tola, source, fetched_at from rate_snapshots order by id desc limit 1`),
   sandbox: payments.sandbox || kyc.sandbox,
 }));
@@ -1341,6 +1343,40 @@ route('GET', '/admin/orders', ops, async ({ db, query, staff }) => {
 });
 route('POST', '/admin/orders/:id/resolve', ops, async ({ db, staff, params, body }) =>
   ({ order: orderDto(await db.one(`select * from fn_resolve_order($1, $2, $3, $4)`, [staff.id, params.id, str(body.action, 10), str(body.note, 300) || null])) }));
+
+// WhatsApp payments: the customer pays PGBX staff directly, and staff record it here. Recording goes through the same
+// database functions as a provider's webhook, so late, wrong-amount and duplicate payments land in the same queues
+// (flagged orders, refunds). One recording per item ('wa-<id>'): a second click changes nothing.
+const WA_KINDS = {
+  order: { table: 'orders', ref: 'receipt_no', amount: 'total_pkr', lapsed: `x.status in ('expired', 'failed')` },
+  micro: { table: 'micro_orders', ref: 'ref', amount: 'total_pkr', lapsed: `x.status = 'expired'` },
+  appraisal: { table: 'appraisals', ref: 'ref', amount: 'fee_pkr', lapsed: `x.status = 'cancelled' and x.payment_ref is null` },
+  gift: { table: 'gift_orders', ref: 'ref', amount: 'total_pkr', lapsed: `x.status = 'cancelled' and x.payment_ref is null` },
+};
+route('GET', '/admin/payments', ops, async ({ db, staff }) => {
+  await auditListOnce(db, staff, 'payments');
+  // Waiting for payment, plus the last day's lapsed ones: money received after the window still has to be recorded
+  const rows = await db.query(Object.entries(WA_KINDS).map(([k, t]) => `select '${k}' as kind, x.id, x.${t.ref} as ref, x.${t.amount} as amount_pkr, x.status, x.created_at,
+      x.created_at + make_interval(mins => setting_int('order_payment_minutes')::int) as due_at, c.name, c.phone, c.login_email
+    from ${t.table} x join customers c on c.id = x.customer_id
+    where x.status = 'pending_payment' or (${t.lapsed} and x.created_at > now() - interval '1 day')`).join(' union all ') + ` order by created_at desc limit 300`);
+  return { payments: rows.map(r => ({ ...r, waiting: r.status === 'pending_payment' && new Date(r.due_at) > Date.now() })), whatsapp: payments.whatsapp ? '+' + payments.whatsappNumber : null };
+});
+route('POST', '/admin/payments/confirm', ops, async ({ db, staff, body }) => {
+  const kind = WA_KINDS[body.kind] ? body.kind : fail(400, 'BAD_ACTION', MESSAGES.BAD_ACTION[1]);
+  const id = str(body.id, 40); if (!/^[0-9a-f-]{36}$/i.test(id)) fail(404, 'NOT_FOUND', 'Not found.');
+  const amount = int(body.amount_pkr); if (!(amount > 0 && amount <= 1e10)) fail(400, 'BAD_AMOUNT', 'Enter the amount received in rupees.');
+  const reference = str(body.reference, 120); if (reference.length < 3) fail(400, 'BAD_REFERENCE', 'Enter the bank or wallet transaction reference.');
+  const row = await db.one(`select * from ${WA_KINDS[kind].table} where id = $1`, [id]);
+  if (!row) fail(404, 'NOT_FOUND', 'Not found.');
+  const ref = 'wa-' + id;
+  let status;
+  if (kind === 'order') status = (await db.one(`select * from fn_payment_succeeded('whatsapp', $1, $2, $3, $4::jsonb)`, [ref, id, amount, JSON.stringify({ staff: staff.id, reference })])).status;
+  else if (kind === 'micro') status = (await db.one(`select fn_micro_paid($1, $2, $3, 'whatsapp') r`, [id, ref, amount])).r.status;
+  else status = (await db.one(`select fn_service_paid($1, $2, $3, $4, 'whatsapp') r`, [kind, id, ref, amount])).r.status;
+  await audit(db, 'staff:' + staff.id, 'payment.recorded', kind, id, { ref: row[WA_KINDS[kind].ref], amount, reference, status });
+  return { status };
+});
 
 route('GET', '/admin/reconciliation', ops, async ({ db, query }) => {
   const day = isoDate(query.day) ? query.day : new Date(Date.now() + 5 * 3600e3).toISOString().slice(0, 10);   // today in Pakistan (UTC+5, no DST)
