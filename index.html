@@ -277,6 +277,9 @@ input[type=date].inp{min-width:0;-webkit-appearance:none;appearance:none}
 .pw .inp{padding-right:72px}
 .pw .linkbtn{position:absolute;right:4px;top:0;height:100%;min-height:0;padding:0 12px}
 .google{margin-top:0;gap:10px}
+.auth-alternative{margin-top:4px}
+.auth-alternative .or{margin:16px 0 12px}
+.auth-alternative .google{min-height:52px;border-color:var(--border-2);background:var(--surface);box-shadow:var(--e1)}
 .or{display:flex;align-items:center;gap:12px;margin:16px 0 12px;font-size:13px;color:var(--text-2)}
 .or::before,.or::after{content:'';flex:1;height:1px;background:var(--border)}
 
@@ -401,6 +404,8 @@ button.notice{transition:transform var(--t1)}button.notice:active{transform:scal
 .framed .tabbar{bottom:12px}
 .tabs{display:grid;grid-template-columns:repeat(5,1fr);gap:2px}
 .tab{position:relative;min-height:52px;border-radius:24px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;font:600 11px/1 var(--compact);color:var(--text-2);transition:color var(--t2),background-color var(--t2)}
+.tab-icon{position:relative;display:grid;place-items:center}
+.tab-label{line-height:1}
 .tab.on{color:var(--green-800);background:var(--green-50)}
 .tab:active{background:var(--fill)}
 .tab .lk{position:absolute;top:7px;right:calc(50% - 19px);color:var(--text-3)}
@@ -810,9 +815,16 @@ button.notice{transition:transform var(--t1)}button.notice:active{transform:scal
 /* Android uses a full-width bottom navigation bar; iOS keeps the floating translucent bar above. */
 .android .tabbar{left:0;right:0;bottom:0;padding:6px 6px max(6px,env(safe-area-inset-bottom,0px));border-radius:0;box-shadow:0 -1px 0 var(--border);animation:none}
 .android .tabs{gap:4px}
-.android .tab{min-height:56px;border-radius:16px;transition:none}
+.android .tab{min-height:64px;border-radius:0;gap:4px;font:500 12px/1.2 var(--sans);transition:color var(--t1)}
+.android .tab-icon{width:64px;height:32px;border-radius:999px;transition:background-color var(--t1)}
+.android .tab.on .tab-icon{background:#DCEFE2}
+.android .tab.on{color:var(--green-800);background:transparent}
+.android .tab:active{background:transparent}
+.android .tab:active .tab-icon{background:#CDE3D4}
+.android .tab-label{font-size:12px}
+.android .tab .icon{width:24px;height:24px;transition:none}
 .android .tab-ind{display:none}
-.android .tab.on{background:var(--green-50)}
+.android .tab .lk{top:0;right:calc(50% - 25px)}
 /* The Android app: the light sweeps over the header, the rate cards, the hero cards and the product pictures play
    twice and then rest off the card. Looping forever, they kept the GPU drawing 60 frames a second on a screen where
    nothing was happening (up to 14 at once on Rates, one per product on Buy), which costs mid-range phones smooth
@@ -827,12 +839,30 @@ button.notice{transition:transform var(--t1)}button.notice:active{transform:scal
 .linkbtn{transition:opacity var(--t1) var(--ease)}.linkbtn:not([disabled]):active{opacity:.55}
 .seg button:not(.on):active{color:var(--text)}
 .faq-q:active,.check:not([disabled]):active{opacity:.7}
+@media (prefers-color-scheme:dark){
+  :root{
+    --bg:#111B15;--surface:#1A261F;--fill:#26332B;--fill-2:#314137;
+    --text:#F1F4F1;--text-2:#BBC7BF;--text-3:#95A399;
+    --border:rgba(235,244,238,.10);--border-2:rgba(235,244,238,.20)
+  }
+  body{background:var(--green-900)}
+  .sheet,.dialog,.tabbar,.push,.actionbar,.nav::before{color:var(--text)}
+  .sheet{background:var(--bg)}
+  .android .tab.on .tab-icon{background:#254B36}
+  .android .tab:active .tab-icon{background:#315E43}
+  .group,.inset,.card{box-shadow:var(--e1)}
+  .inp[readonly]{background:var(--fill)}
+}
 @media (prefers-reduced-motion:reduce){
   *,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;animation-delay:0ms!important;transition-duration:.01ms!important}
   .coin .ring,.mark svg path,.ch-line,.spark .sl{stroke-dashoffset:0}
   .rc-sheen{display:none}.rc.gold::before,.rc.silver::before{animation:none;left:0;width:auto;right:0;background-size:200% 100%;background-position:0 0}
   .ldot::after,.shine::after,.home-head::after,.brand-card::after,.amb,.logo-stage .sheen{display:none}
 }
+html.kb .login-top{flex:0 0 auto;padding-top:calc(var(--top) + 8px);padding-bottom:8px}
+html.kb .login-top .logo-stage{transform:scale(.68);margin:-12px 0}
+html.kb .login-top h1{margin-top:4px;font-size:18px}
+html.kb .ticker{display:none}
 /* rate chat: indicative-price notice, chat thread, confirmed rate */
 .rate-note{display:flex;gap:12px;align-items:flex-start;margin:16px var(--gutter) 0;padding:14px;border-radius:var(--r-lg);background:var(--gold-50);box-shadow:inset 0 0 0 1px rgba(200,150,43,.35)}
 .rate-note .ri{background:var(--surface);color:var(--gold-700)}

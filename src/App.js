@@ -414,6 +414,11 @@ function App() {
   const unread = st.notifications.filter(n => !n.read).length;
 
   const tabIndex = t => TABS.findIndex(x => x[0] === t);
+  const tabScroll = useRef({});
+  const rememberTabScroll = () => {
+    const scroll = document.querySelector('.view .scroll');
+    if (scroll) tabScroll.current[st.tab] = scroll.scrollTop;
+  };
   const lockFor = (s, pids) => ({ expiresAt: Date.now() + LOCK_S * 1000, prices: Object.fromEntries(pids.map(pid => [pid, priceOf(P[pid], s.rates)])), pending: LIVE && !RATE_CHAT });
   // Production: the price shown on product, cart and payment is the server's lock; nothing can be paid until it arrives.
   // Only the newest request's answer is used, so a slow lock for another product can't replace this one.
@@ -436,7 +441,10 @@ function App() {
     guard: fn => { guardRef.current = fn; },
     tab: t => {
       if (st.guest && !OPEN_TABS.includes(t)) { A.login(GUEST_REASON[t], { tab: t }); return; }
-      A.leave(() => set(s => ({ tab: t, stack: [], navDir: s.stack.length ? 'back' : tabIndex(t) > tabIndex(s.tab) ? 'fwd' : tabIndex(t) < tabIndex(s.tab) ? 'back' : 'fade' })));
+      A.leave(() => {
+        rememberTabScroll();
+        set(s => ({ tab: t, stack: [], navDir: s.stack.length ? 'back' : tabIndex(t) > tabIndex(s.tab) ? 'fwd' : tabIndex(t) < tabIndex(s.tab) ? 'back' : 'fade' }));
+      });
     },
     push: r => { if (st.guest && !GUEST_PUSH.includes(r.name)) { A.login(r.name === 'collect' ? 'Log in to collect your bars at a dealer.' : 'Log in to continue.', { push: r }); return; } set(s => ({ stack: [...s.stack, r], navDir: 'fwd' })); },
     back: () => A.leave(() => set(s => ({ stack: s.stack.slice(0, -1), navDir: 'back' }))),
@@ -444,7 +452,7 @@ function App() {
     openLink: link => {
       // Links come from notifications (saved or from the server): only known screens with valid ids are opened.
       if (!link || typeof link !== 'object' || !LINK_NAMES.includes(link.name)) return;
-      if (link.name === 'wallet') { set({ banner: null, tab: 'wallet', stack: [], navDir: 'fade' }); return; }   // a tab, not a pushed screen
+      if (link.name === 'wallet') { rememberTabScroll(); set({ banner: null, tab: 'wallet', stack: [], navDir: 'fade' }); return; }   // a tab, not a pushed screen
       if (link.name === 'product' && !P[link.pid]) return;
       if (link.name === 'history' && link.metal !== 'gold' && link.metal !== 'silver') return; if (link.name === 'receipt' && link.from === undefined) link = { ...link, from: 'inbox' }; if (link.name === 'receipt' && !st.orders.some(o => o.id === link.oid)) return; if (link.name === 'code' && !st.redemptions.some(r => r.id === link.rid)) return; if (link.name === 'appraisal' && !st.appraisals.some(a => a.id === link.id)) return; if (link.name === 'gift' && !st.giftOrders.some(g => g.id === link.id)) return;
       if (link.name === 'chat' && (typeof link.id !== 'string' || (!LIVE && !st.chats.some(c => c.id === link.id)))) return;
@@ -1032,6 +1040,14 @@ function App() {
   }
   const routeKey = st.tab + '/' + (top ? top.name + (top.pid || top.rid || top.kind || top.oid || top.orderKey || '') : '') + '/' + st.stack.length;
   const darkTop = phase !== 'app' || (!top && st.tab === 'rates') || (top && top.name === 'changepin');
+  useEffect(() => {
+    if (st.stack.length) return;
+    const frame = requestAnimationFrame(() => {
+      const scroll = document.querySelector('.view .scroll');
+      if (scroll) scroll.scrollTop = tabScroll.current[st.tab] || 0;
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [st.tab, st.stack.length]);
   // Tell the browser which colour sits behind the system status bar (Safari on iOS 26 fades the page into it),
   // so the top of the screen stays crisp: dark green on green screens, cream on cream screens.
   useEffect(() => {
@@ -1113,7 +1129,7 @@ function App() {
         ${!hideTabs && html`<nav class="tabbar" aria-label="Main"><div class="tabs">
           <span class="tab-ind" style=${{ transform: `translateX(${Math.max(0, tabIndex(st.tab)) * 100}%)` }} aria-hidden="true"><i></i></span>
           ${TABS.map(([k, l]) => html`<button class=${'tab' + (st.tab === k ? ' on' : '')} onClick=${() => A.tab(k)} aria-current=${st.tab === k ? 'page' : null}>
-            <${Icon} n=${k}/>${l}${st.guest && !OPEN_TABS.includes(k) ? html`<span class="lk" aria-label="Log in required"><${Icon} n="lock" c="xs"/></span>` : ''}</button>`)}
+            <span class="tab-icon"><${Icon} n=${k}/>${st.guest && !OPEN_TABS.includes(k) ? html`<span class="lk" aria-label="Log in required"><${Icon} n="lock" c="xs"/></span>` : ''}</span><span class="tab-label">${l}</span></button>`)}
         </div></nav>`}
         ${st.offline && html`<div class="offline" role="status"><${Icon} n="wifiOff" c="sm"/> Offline. Prices update when you reconnect.</div>`}
         ${st.banner && html`<${PushBanner} n=${st.banner} onOpen=${() => (st.banner.link ? A.openLink(st.banner.link) : set(s => ({ banner: null, stack: [...s.stack, { name: 'inbox' }], navDir: 'fwd' })))} />`}

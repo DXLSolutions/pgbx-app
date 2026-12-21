@@ -115,7 +115,7 @@ function Login({ S, note, intent, hasPin, reauth, onDone, onBrowse, onPin, onRet
   const mainBtn = (label, doing) => html`<button type="submit" class="btn btn-primary" style="margin-top:16px" disabled=${!ready || !!busy}>
     ${busy === 'form' ? html`<span class="spin"></span> ${doing}` : !cfg.checked ? html`<span class="spin"></span> Connecting` : label}</button>`;
   const emailField = () => html`<label class="field"><span class="lbl">Email</span>
-    <input class=${'inp' + (tried && emailBad ? ' bad' : '')} type="email" inputmode="email" autocomplete="username" autocapitalize="none" spellcheck=${false} maxlength="200" placeholder="name@example.com"
+    <input class=${'inp' + (tried && emailBad ? ' bad' : '')} type="email" inputmode="email" enterkeyhint="next" autocomplete="username" autocapitalize="none" spellcheck=${false} maxlength="200" placeholder="name@example.com"
       aria-invalid=${tried && !!emailBad} value=${email} disabled=${!!busy} onInput=${e => { setEmail(e.target.value); setErr(''); }} />
     ${tried && emailBad && html`<div class="hint err" role="alert">${emailBad}</div>`}</label>`;
   const errLine = () => err && html`<div class="hint err" role="alert">${err}</div>`;
@@ -140,24 +140,24 @@ function Login({ S, note, intent, hasPin, reauth, onDone, onBrowse, onPin, onRet
       <div class=${dir === 'in' ? 'step-in' : 'step-back'} key=${step}>
       ${step === 'login' || signup ? html`
         <h2>${signup ? 'Create your account' : 'Log in'}</h2>
-        <form novalidate onSubmit=${form(submit)}>
+        <form class="auth-form" novalidate onSubmit=${form(submit)}>
           ${emailField()}
           <label class="field"><span class="lbl">Password</span>
             <span class="pw"><input class=${'inp' + (tried && pwBad ? ' bad' : '')} type=${show ? 'text' : 'password'} autocomplete=${signup ? 'new-password' : 'current-password'} autocapitalize="none" spellcheck=${false} maxlength="128"
-                aria-invalid=${tried && !!pwBad} value=${pw} disabled=${!!busy} onInput=${e => { setPw(e.target.value); setErr(''); }} />
+                enterkeyhint="go" aria-invalid=${tried && !!pwBad} value=${pw} disabled=${!!busy} onInput=${e => { setPw(e.target.value); setErr(''); }} />
               <button type="button" class="linkbtn sm" aria-label=${show ? 'Hide password' : 'Show password'} onClick=${e => { e.preventDefault(); setShow(!show); }}>${show ? 'Hide' : 'Show'}</button></span>
             ${tried && pwBad ? html`<div class="hint err" role="alert">${pwBad}</div>` : signup && html`<div class="hint">At least 8 characters, with a letter and a number</div>`}</label>
           ${errLine()}
           ${mainBtn(signup ? 'Create account' : 'Log in', signup ? 'Creating account' : 'Logging in')}
         </form>
-        ${cfg.google && html`<div class="or"><span>or</span></div>
-          <button class="btn btn-secondary google" disabled=${!ready || !!busy} onClick=${() => run('google', 'googleLogin', TERMS_VERSION).then(d => { if (d && d.verify) setErr('Google hasn’t confirmed this email address. Use your email and a password instead.'); })}>
-            ${busy === 'google' ? html`<span class="spin dark"></span>` : html`<${GoogleG}/>`} Continue with Google</button>`}
-        ${demoLine(signup ? 'no email is sent.' : 'any email and password will work.')}
         <div class="between" style="margin-top:8px">
           <button class="linkbtn sm" disabled=${!!busy} onClick=${() => go(signup ? 'login' : 'signup', signup ? 'back' : 'in')}>${signup ? 'I already have an account' : 'Create an account'}</button>
           ${!signup && html`<button class="linkbtn sm" disabled=${!!busy} onClick=${() => go('reset')}>Forgot password?</button>`}
         </div>
+        ${cfg.google && html`<div class="auth-alternative"><div class="or"><span>or</span></div>
+          <button class="btn btn-secondary google" disabled=${!ready || !!busy} onClick=${() => run('google', 'googleLogin', TERMS_VERSION).then(d => { if (d && d.verify) setErr('Google hasn’t confirmed this email address. Use your email and a password instead.'); })}>
+            ${busy === 'google' ? html`<span class="spin dark"></span>` : html`<${GoogleG}/>`} Continue with Google</button></div>`}
+        ${demoLine(signup ? 'no email is sent.' : 'any email and password will work.')}
         <p class="tiny muted consent">By continuing you agree to PGBX’s <a href=${LEGAL + '/legal/terms'} target="_blank" rel="noopener">Terms of use</a> and <a href=${LEGAL + '/legal/privacy'} target="_blank" rel="noopener">Privacy policy</a>.</p>
         <div class="staff-entry"><span>Work at PGBX?</span><a href=${ADMIN_URL} onClick=${staffLogin}>Staff sign in</a></div>`
       : step === 'verify' ? html`

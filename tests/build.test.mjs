@@ -43,3 +43,13 @@ test('the demo preloads every module of the app, so they download together', () 
   for (const f of appModules('.')) assert.ok(preloaded.includes(f), `index.html: add <link rel="modulepreload" href="${f}">`);
   for (const f of preloaded) assert.ok(fs.existsSync(f), `index.html preloads ${f}, which doesn't exist`);
 });
+
+test('mobile navigation and authentication follow the platform-specific UI contract', () => {
+  const html = read('index.html');
+  const auth = read('src/screens/auth.js');
+  assert.match(html, /\.android \.tabbar\{left:0;right:0;bottom:0/);
+  assert.match(html, /\.android \.tab-ind\{display:none\}/);
+  assert.ok(auth.indexOf('Continue with Google') > auth.indexOf('mainBtn(signup'), 'Google is below the primary auth CTA');
+  assert.match(html, /@media \(prefers-reduced-motion:reduce\)/);
+  assert.match(html, /html\.kb \.login-top/);
+});
