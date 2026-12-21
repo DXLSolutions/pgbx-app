@@ -54,7 +54,10 @@ const browser = await chromium.launch({ executablePath: fs.existsSync('/opt/pw-b
   const srv = await server(port, {});
   const { ctx, page, errors } = await phone(browser, port);
   try {
-    await page.goto(`http://127.0.0.1:${port}/live/`); await wait(2500);
+    // the splash takes about 2.9 s; wait for what follows it rather than a fixed time (a fixed 2.5 s only passed while
+    // screenshots were slow enough to make up the difference)
+    await page.goto(`http://127.0.0.1:${port}/live/`);
+    await page.waitForFunction(() => !document.querySelector('.splash'), null, { timeout: 10000 }).catch(() => {});
     await shot(page, '01-first-screen');
     const button = name => page.getByRole('button', { name, exact: true });
     const email = page.locator('input[type=email]'), password = page.locator('input[autocomplete$=password]');
