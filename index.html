@@ -8,10 +8,35 @@
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
-<!-- the app's three modules download together, instead of the second and third waiting for app.js to arrive -->
+<!-- the app's modules download together, instead of each waiting for the one that imports it (production is one file) -->
 <link rel="modulepreload" href="app.js">
-<link rel="modulepreload" href="vendor/htm-preact-standalone-3.1.1.module.js">
+<link rel="modulepreload" href="src/App.js">
+<link rel="modulepreload" href="src/config.js">
+<link rel="modulepreload" href="src/data/catalog.js">
+<link rel="modulepreload" href="src/data/rates.js">
+<link rel="modulepreload" href="src/env.js">
+<link rel="modulepreload" href="src/lib/auth.js">
+<link rel="modulepreload" href="src/lib/format.js">
+<link rel="modulepreload" href="src/lib/net.js">
+<link rel="modulepreload" href="src/lib/pin.js">
+<link rel="modulepreload" href="src/screens/account.js">
+<link rel="modulepreload" href="src/screens/auth.js">
+<link rel="modulepreload" href="src/screens/buy.js">
+<link rel="modulepreload" href="src/screens/chat.js">
+<link rel="modulepreload" href="src/screens/inbox.js">
+<link rel="modulepreload" href="src/screens/micro.js">
+<link rel="modulepreload" href="src/screens/profile.js">
+<link rel="modulepreload" href="src/screens/rates.js">
+<link rel="modulepreload" href="src/screens/redeem.js">
+<link rel="modulepreload" href="src/screens/services.js">
+<link rel="modulepreload" href="src/screens/wallet.js">
+<link rel="modulepreload" href="src/state.js">
+<link rel="modulepreload" href="src/ui/brand.js">
+<link rel="modulepreload" href="src/ui/components.js">
+<link rel="modulepreload" href="src/ui/icons.js">
+<link rel="modulepreload" href="src/ui/render.js">
 <link rel="modulepreload" href="live.js">
+<link rel="modulepreload" href="vendor/htm-preact-standalone-3.1.1.module.js">
 <title>PGBX</title>
 <meta name="description" content="PGBX customer app prototype: gold and silver. Live rates, buy whole 999.0 products, hold them in a wallet and collect at PGBX dealers. Customer data is sample data.">
 <style>

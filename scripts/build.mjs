@@ -7,33 +7,50 @@
 // The demo stays at / for presentations. Options: --api https://api.example.com  sets the server the native app calls
 // (default: apiOrigin in app.config.json).
 //
-// The production app is one minified file (app.js + live.js + the Preact/htm library) with the build fixed to
-// production, so most demo-only code is dropped and the phone loads one small script instead of three.
+// The production app is one minified file (app.js, its modules in src/, live.js and the Preact/htm library) with the
+// build fixed to production, so most demo-only code is dropped and the phone loads one small script instead of thirty.
 import fs from 'node:fs';
 import path from 'node:path';
-import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import * as esbuild from 'esbuild';
 import { config } from './apply-config.mjs';            // also writes app.config.json into every file that needs it
+import { sourceHash } from './sources.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const arg = k => { const i = process.argv.indexOf('--' + k); return i > 0 ? process.argv[i + 1] : undefined; };
 const api = arg('api') || config.apiOrigin;
 if (!/^https:\/\/[a-z0-9.-]+(:\d+)?$/i.test(api)) { console.error('--api must be an https origin without a path'); process.exit(1); }
 
-// The sources the bundle is made from; their hash is written into the bundle so a test can tell when it's out of date
-export const SOURCES = ['app.js', 'live.js', 'vendor/htm-preact-standalone-3.1.1.module.js'];
-export const sourceHash = root => crypto.createHash('sha256').update(SOURCES.map(f => fs.readFileSync(path.join(root, f), 'utf8').replace(/\r\n/g, '\n')).join('\0')).digest('hex').slice(0, 16);
+// BUILD and LIVE become build-time constants (`define`), so every `!LIVE && …` and `LIVE ? … : demo` branch is removed.
+// For that they must be free names while each module is parsed: this plugin takes them out of every module's import from
+// src/env.js, and out of env.js itself. (Left as imports, esbuild would only put the value in after removing dead code,
+// and the demo-only code would stay in the bundle.)
+const ENV = path.join(ROOT, 'src', 'env.js');
+const ENV_IMPORT = /^import \{([^}]*)\} from ('(?:\.\.?\/)+(?:src\/)?env\.js');\n/m;
+const productionEnv = {
+  name: 'production-env',
+  setup(b) {
+    b.onLoad({ filter: /\.js$/ }, async a => {
+      if (!a.path.startsWith(ROOT + path.sep) || a.path.startsWith(path.join(ROOT, 'node_modules'))) return undefined;
+      const src = await fs.promises.readFile(a.path, 'utf8');
+      if (a.path === ENV) {
+        const fixed = src.replace(/const BUILD = [^\n]+\nconst LIVE = BUILD === 'production';\n/, '').replace(/^export \{ LIVE, /m, 'export { ');
+        if (/const (BUILD|LIVE) =|export \{[^}]*\b(BUILD|LIVE)\b/.test(fixed)) throw new Error('src/env.js: the BUILD / LIVE lines changed; update scripts/build.mjs');
+        return { contents: fixed, loader: 'js' };
+      }
+      const m = src.match(ENV_IMPORT);
+      if (!m) return undefined;
+      const keep = m[1].split(',').map(n => n.trim()).filter(n => n && n !== 'LIVE' && n !== 'BUILD');
+      return { contents: src.replace(ENV_IMPORT, keep.length ? `import { ${keep.join(', ')} } from ${m[2]};\n` : ''), loader: 'js' };
+    });
+  },
+};
 async function bundle() {
-  const src = fs.readFileSync(path.join(ROOT, 'app.js'), 'utf8');
-  // BUILD and LIVE become build-time constants, so every `!LIVE && …` and `LIVE ? … : demo` branch is removed
-  const fixed = src.replace(/const BUILD = [^\n]+\nconst LIVE = BUILD === 'production';/, '');
-  if (fixed === src) throw new Error('app.js: the BUILD / LIVE lines changed; update scripts/build.mjs');
-  const r = await esbuild.build({ stdin: { contents: fixed, resolveDir: ROOT, sourcefile: 'app.js' }, bundle: true, minify: true, format: 'esm',
+  const r = await esbuild.build({ entryPoints: [path.join(ROOT, 'app.js')], bundle: true, minify: true, format: 'esm', plugins: [productionEnv],
     define: { LIVE: 'true', BUILD: '"production"' },
     target: ['es2020', 'safari14'], write: false, legalComments: 'none', logLevel: 'warning' });
-  if (r.warnings.length) throw new Error('esbuild warnings: fix them in app.js first');
-  return `/* PGBX ${config.version} (${config.build}) · production build of app.js, live.js and htm-preact (licences: vendor/LICENSES.txt) · source ${sourceHash(ROOT)} */\n` + r.outputFiles[0].text;
+  if (r.warnings.length) throw new Error('esbuild warnings: fix them in app.js / src first');
+  return `/* PGBX ${config.version} (${config.build}) · production build of app.js, src/, live.js and htm-preact (licences: vendor/LICENSES.txt) · source ${sourceHash(ROOT)} */\n` + r.outputFiles[0].text;
 }
 const prodJs = await bundle();
 // Firebase login (email and Google): its own file, loaded by live.js only on the login screen when the server uses Firebase
@@ -57,7 +74,7 @@ function production(html, { assetBase }) {
     .replace(/<meta name="description" content="[^"]*">/, '<meta name="description" content="PGBX: buy 999.0 gold and silver at live prices, hold it in your wallet and collect it at PGBX dealers.">')
     .replace(/<div class="page-caption">[^<]*<\/div>\n?/, '')
     .replace('<script type="module" src="app.js"></script>', `<script type="module" src="${assetBase}app.js"></script>`)
-    .replace(/<!-- the app's three modules[^>]*-->\n?/, '')
+    .replace(/<!-- the app's modules[^>]*-->\n?/, '')
     .replace(/<link rel="modulepreload" href="[^"]+">\n?/g, '');                 // everything is in the one bundle
   if (!out.includes('content="production"') || !out.includes(`src="${assetBase}app.js"`)) throw new Error('index.html changed: update scripts/build.mjs');
   return out;

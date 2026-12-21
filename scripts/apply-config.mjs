@@ -39,7 +39,10 @@ const reEsc = v => v.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
 // web: the deployed site's security policy, the demo's fallback rates server, the production fallback API
 edit('vercel.json', s => s.replace(/connect-src 'self' https:\/\/[^;\s"]+/g, `connect-src 'self' ${apiOrigin}`));
 edit('live.js', s => s.replace(/meta\('pgbx-api'\) \|\| '[^']+'/, `meta('pgbx-api') || '${apiOrigin}'`));
-edit('app.js', s => s.replace(/const TERMS_VERSION = '[^']*'/, `const TERMS_VERSION = '${termsVersion}'`).replace(/new Set\(\['', 'https:\/\/[^']+'\]\)/, `new Set(['', '${apiOrigin}'])`).replace(/const APP_VERSION = LIVE \? '[^']+'/, `const APP_VERSION = LIVE ? '${version}'`));
+// (these lines must exist: a version that silently stopped being written would ship the wrong one)
+const must = (file, re, to) => s => { if (!re.test(s)) { console.error(`${file}: no line matching ${re}; update scripts/apply-config.mjs`); process.exit(1); } return s.replace(re, to); };
+edit('src/env.js', s => [must('src/env.js', /const TERMS_VERSION = '[^']*'/, `const TERMS_VERSION = '${termsVersion}'`), must('src/env.js', /const APP_VERSION = LIVE \? '[^']+'/, `const APP_VERSION = LIVE ? '${version}'`)].reduce((x, f) => f(x), s));
+edit('src/config.js', must('src/config.js', /new Set\(\['', 'https:\/\/[^']+'\]\)/, `new Set(['', '${apiOrigin}'])`));
 edit('manifest.webmanifest', s => JSON.stringify({ ...JSON.parse(s), name: fullName, short_name: name }, null, 2) + '\n');
 // phone apps
 edit('mobile/capacitor.config.json', s => JSON.stringify({ ...JSON.parse(s), appId, appName: name }, null, 2) + '\n');

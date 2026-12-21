@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import crypto from 'node:crypto';
+import { appModules, sourceHash } from '../scripts/sources.mjs';
 
 const read = f => fs.readFileSync(f, 'utf8').replace(/\r\n/g, '\n');
 const style = f => read(f).match(/<style>[\s\S]*<\/style>/)[0];
@@ -17,7 +17,7 @@ test('live/index.html is up to date with index.html', () => {
 });
 
 test('the production bundle (live/app.js) was built from the current sources', () => {
-  const hash = crypto.createHash('sha256').update(['app.js', 'live.js', 'vendor/htm-preact-standalone-3.1.1.module.js'].map(f => fs.readFileSync(f, 'utf8').replace(/\r\n/g, '\n')).join('\0')).digest('hex').slice(0, 16);
+  const hash = sourceHash('.');
   const head = fs.readFileSync('live/app.js', 'utf8').slice(0, 300);
   assert.match(head, new RegExp('source ' + hash), 'run npm run build:app');
   assert.doesNotMatch(fs.readFileSync('live/app.js', 'utf8'), /\?start=home|kyc=done|Demo PIN/, 'demo shortcuts left in the production bundle');
@@ -34,5 +34,12 @@ test('the demo is at /demo and the address itself opens the real app', () => {
 });
 
 test('dropdown options are drawn by Options, so the every-second redraw cannot close an open list', () => {
-  assert.equal(read('app.js').match(/<option\b/g).filter(Boolean).length, read('app.js').split('\n').filter(l => l.startsWith('const Options = ') || /^\/\/.*<option>/.test(l)).length);
+  const code = appModules('.').map(read).join('\n');
+  assert.equal(code.match(/<option\b/g).filter(Boolean).length, code.split('\n').filter(l => l.startsWith('const Options = ') || /^\/\/.*<option>/.test(l)).length);
+});
+
+test('the demo preloads every module of the app, so they download together', () => {
+  const preloaded = [...read('index.html').matchAll(/<link rel="modulepreload" href="([^"]+)">/g)].map(m => m[1]);
+  for (const f of appModules('.')) assert.ok(preloaded.includes(f), `index.html: add <link rel="modulepreload" href="${f}">`);
+  for (const f of preloaded) assert.ok(fs.existsSync(f), `index.html preloads ${f}, which doesn't exist`);
 });

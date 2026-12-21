@@ -5,7 +5,7 @@ Requirement IDs (FR-*, NFR-*, CMP-*) are referenced in the code comments.
 
 | Part | Where | State |
 |---|---|---|
-| Customer app, **demo build** | `/demo` (`index.html`, `app.js`; `demo/index.html` is generated) | Live rates, sample customer data in the browser, demo controls. For presentations. |
+| Customer app, **demo build** | `/demo` (`index.html`, `app.js` and its modules in `src/`; `demo/index.html` is generated) | Live rates, sample customer data in the browser, demo controls. For presentations. |
 | Customer app, **production build** | `/live`, and `dist/` for the phone apps | Same screens, every record from the API, no demo shortcuts. Needs the database. |
 | API and business rules | `/api/v1` (`server/`, `supabase/migrations/`) | Built and tested. Waits for PGBX's own database (`DATABASE_URL`). |
 | Admin panel | `/admin` | Built and tested on the API. |
@@ -60,7 +60,7 @@ npx vercel --prod
 ```
 
 `vercel.json` serves the folder as static files plus the functions in `api/`. There is no build step on Vercel;
-after changing `index.html`, `app.js`, `live.js` or `app.config.json`, run `npm run build:app` and commit `live/index.html`,
+after changing `index.html`, `app.js`, anything in `src/`, `live.js` or `app.config.json`, run `npm run build:app` and commit `live/index.html`,
 `live/app.js` and the files it rewrites in `mobile/` and `api/_origin.mjs` (a test checks the build is current).
 `vercel.json` also runs `/api/v1/cron/sweep` daily (expire unpaid orders and old collection codes, purge closed accounts
 after the retention period, send pending push notifications); on a paid plan make it hourly.
@@ -112,7 +112,12 @@ such as Sign in with Apple (App Store guideline 4.8).
 
 ## Stack
 
-- `index.html` (markup and styles) + `app.js` (the app), no build step
+- `index.html` (markup and styles) + `app.js` (the app's entry), no build step for the demo
+- `src/`: the app in modules: `env.js` (demo or production build, versions), `config.js` (timings, limits),
+  `lib/` (PIN hashing, login, network, formatting), `data/` (products, dealers, rates), `ui/` (icons, brand visuals,
+  shared components, render helpers), `screens/` (one module per area: login, rates, buying, $1 gold, rate chat, profile,
+  wallet, collecting, notifications, account, services), `state.js` (what the phone keeps) and `App.js` (shared state,
+  actions, navigation). A new module goes into `index.html`'s preload list (a test checks).
 - Preact + htm self-hosted in `vendor/` (licences in `vendor/LICENSES.txt`); no third-party script or font at runtime
 - Fonts: Apple's system families, used through CSS system-font keywords (Apple licenses them for Apple platforms only, so
   they are not embedded): **SF Pro** for text and controls (`--sans`), **SF Compact** for tight layouts such as tab labels,
@@ -378,7 +383,7 @@ and no tracking; check it again whenever a plugin or SDK is added.
   `npm run build:app` writes it into the iOS and Android projects, the web manifest, the security policy and the app.
   The app ID is `com.dxl.pgbx` (fixed by the Play Store listing; don't change it). Raise `build` for every upload.
 * **Production bundle**: the build makes one minified file (`live/app.js`, also used by the phone apps) with the demo
-  code removed: about 250 KB instead of 380 KB in three files.
+  code removed: about 255 KB instead of 380 KB in many files.
 * **`npm run launch:check`** (with the production settings, e.g. `node --env-file=.env.production scripts/launch-check.mjs`)
   lists what blocks launch: missing providers, test modes, sample staff, dealers or premiums, unset retention, missing
   legal pages, the placeholder app ID. It reads the database but never changes it.
