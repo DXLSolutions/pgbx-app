@@ -766,6 +766,10 @@ button.notice{transition:transform var(--t1)}button.notice:active{transform:scal
   .nav::before,.tabbar,.push,.actionbar,.toast,.offline{-webkit-backdrop-filter:none!important;backdrop-filter:none!important}
   .nav::before,.actionbar{background:var(--bg)}.tabbar,.push{background:#fff}
 }
+/* The Android app: the same solid bars. Android's WebView blurs what's behind a backdrop-filter again on every scroll
+   frame, and the header and tab bar are always over scrolling content, which costs budget phones smooth scrolling. */
+.android .nav::before,.android .tabbar,.android .push,.android .actionbar,.android .toast,.android .offline{-webkit-backdrop-filter:none;backdrop-filter:none}
+.android .nav::before,.android .actionbar{background:var(--bg)}.android .tabbar,.android .push{background:#fff}
 @media (prefers-reduced-motion:reduce){
   *,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;animation-delay:0ms!important;transition-duration:.01ms!important}
   .coin .ring,.mark svg path,.ch-line,.spark .sl{stroke-dashoffset:0}

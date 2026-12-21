@@ -4070,7 +4070,7 @@ function StatusBar({ light }) {
 }
 
 /* Fit the 390×844 phone frame into the desktop window */
-if (Live.NATIVE) document.documentElement.classList.add('native');
+if (Live.NATIVE) document.documentElement.classList.add('native', ...(window.Capacitor.getPlatform() === 'android' ? ['android'] : []));
 function fit() { const s = Math.min(1, (innerHeight - 48) / 862, (innerWidth - 32) / 408); document.documentElement.style.setProperty('--s', Math.max(0.4, s).toFixed(4)); }
 addEventListener('resize', fit); fit();
 
