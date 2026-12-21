@@ -223,6 +223,9 @@ button.brand-card{transition:transform var(--t1)}button.brand-card:active{transf
 .bc-sub{font-size:13px;color:var(--on-dark-2);margin-top:4px}
 .bc-split{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:16px;padding-top:16px;border-top:1px solid rgba(255,255,255,.14)}
 .bc-split b{display:block;font-size:17px;font-weight:600;margin-top:2px}
+/* the two figures stay on one line, level with each other, even when a label takes two lines (360 px phones) */
+.bc-split>div{display:flex;flex-direction:column}.bc-split>div>b{margin-top:auto;padding-top:2px;white-space:nowrap}
+@media (max-width:374px){.bc-split b{font-size:15px}}
 .bc-split small{display:block;font-size:13px;color:var(--on-dark-2);margin-top:2px}
 /* ---------- buttons ---------- */
 .btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;width:100%;min-height:50px;padding:0 20px;border-radius:var(--r-md);font:600 16px/1.2 var(--sans);letter-spacing:-.005em;text-align:center;user-select:none;-webkit-user-select:none;
@@ -318,7 +321,7 @@ input[type=date].inp{min-width:0;-webkit-appearance:none;appearance:none}
 .hchips{flex-wrap:nowrap;overflow-x:auto;margin:0 -16px;padding:0 16px 4px;scrollbar-width:none}.hchips::-webkit-scrollbar{display:none}.hchips .chipb{flex:none}
 .grid3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}.grid3 label{min-width:0}
 /* services */
-.svc-hero{margin-top:4px}.svc-hero-t{font:600 22px/1.25 var(--serif);margin:8px 0 6px;color:#fff;text-align:left}
+.svc-hero{margin-top:16px}.svc-hero-t{font:600 22px/1.25 var(--serif);margin:8px 0 6px;color:#fff;text-align:left}
 .svc-hero .bc-sub{text-align:left;line-height:1.45}
 .worth-piece{margin-top:12px}.worth-piece .field{margin-top:16px}
 .worth-res{margin-top:16px;padding-top:12px;border-top:1px solid var(--border)}
@@ -823,7 +826,7 @@ button.notice{transition:transform var(--t1)}button.notice:active{transform:scal
 .rate-note .ri{background:var(--surface);color:var(--gold-700)}
 .rate-note .grow{flex:1;min-width:0}
 .rate-note b{display:block;font-size:15px}
-.rate-note span{display:block;font-size:13px;line-height:1.45;color:var(--text-2);margin-top:2px}
+.rate-note .grow>span{display:block;font-size:13px;line-height:1.45;color:var(--text-2);margin-top:2px}
 .rate-note.ok{background:var(--success-bg);box-shadow:inset 0 0 0 1px rgba(29,119,68,.25)}.rate-note.ok .ri{color:var(--success)}
 .rate-note-btns{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}.rate-note-btns .btn{width:auto;flex:1 1 auto}
 .chat-req{margin-top:8px}
@@ -850,6 +853,7 @@ button.chat-pdf{border:0;background:none;font:inherit;color:inherit;cursor:point
 .conf-total{font:600 28px/1.2 var(--serif);margin-top:6px;font-variant-numeric:tabular-nums}
 .consent{margin-top:14px;text-align:center;line-height:1.5}.consent a{color:var(--green-700);font-weight:600;display:inline-block;padding:13px 2px;margin:-13px 0}   /* a 40px tap target inside the line */
 .chat-list{margin-top:4px}
+.chat-intro{margin-bottom:12px}
 .chat-list .chat-prev{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .chat-list .chat-when{display:flex;align-items:center;gap:8px;margin-top:6px}
 .badge-dot{min-width:22px;height:22px;padding:0 7px;border-radius:11px;background:var(--danger);color:#fff;font:600 12px/22px var(--compact);text-align:center;flex:none}

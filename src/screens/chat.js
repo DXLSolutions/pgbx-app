@@ -265,7 +265,7 @@ function ChatsScreen({ S, A }) {
   return html`<div class="page">
     <${TopBar} title="Rate chats" onBack=${A.back} />
     <div class="scroll">
-      <div class="pad"><p class="muted">Your requests for a final rate. Each chat is private between you and PGBX support.</p></div>
+      <div class="pad"><p class="muted chat-intro">Your requests for a final rate. Each chat is private between you and PGBX support.</p></div>
       ${chats.length === 0 ? html`<${Empty} icon="chat" title="No rate chats yet" body="When you buy or sell, open a chat from the product, cart or checkout to get the final rate." />`
         : html`<div class="group chat-list">${chats.map(c => { const [tone, label] = chatState(c, rateEnds(c), S.now); return html`<button class="row" onClick=${() => A.push({ name: 'chat', id: c.id })}>
           <span class="ri gold"><${Icon} n="chat" c="sm"/></span>
