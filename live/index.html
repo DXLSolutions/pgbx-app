@@ -52,7 +52,12 @@
 
 /* ---------- base ---------- */
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
-html,body{margin:0;height:100%}
+html,body{margin:0;height:100%;overscroll-behavior:none}   /* no pull-to-refresh glow or page bounce behind the app's own scrolling */
+html{-webkit-text-size-adjust:100%;text-size-adjust:100%}    /* Android: no font inflation */
+/* Controls aren't text: a long press on a button, tab or row doesn't select its label or open the copy menu.
+   (Content stays selectable: receipt numbers, codes, addresses.) */
+button,[role=button],[role=tab],[role=radio],[role=switch]{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+img{-webkit-user-drag:none;-webkit-touch-callout:none}
 /* The colour behind Safari's status bar; app.js matches it to the screen so the top edge stays crisp */
 html{background:var(--green-800);transition:background-color var(--t3) var(--ease);touch-action:manipulation}   /* taps fire at once: no double-tap-to-zoom wait (pinch zoom still works) */
 body{background:radial-gradient(120% 90% at 50% 0%,#12452c 0%,#0a2a19 50%,#04160c 100%);color:var(--text);font:400 15px/1.45 var(--sans);font-variant-numeric:tabular-nums;overflow:hidden;-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
@@ -164,7 +169,7 @@ html.native .statusbar,html.native .page-caption{display:none}
 .group.inset-thumb .row+.row::before{left:84px}
 button.row,a.row,div.row[role=radio]{cursor:pointer;transition:background-color var(--t2)}
 button.row:active,a.row:active,div.row[role=radio]:active{background:var(--fill)}
-@media (hover:hover){button.row:hover,a.row:hover{background:#FBFAF6}}
+@media (hover:hover) and (pointer:fine){button.row:hover,a.row:hover{background:#FBFAF6}}
 .ri{width:32px;height:32px;border-radius:var(--r-sm);display:grid;place-items:center;background:var(--green-50);color:var(--green-800);flex:none}
 .ri.gold{background:var(--gold-50);color:var(--gold-700)}.ri.danger{background:var(--danger-bg);color:var(--danger)}.ri.success{background:var(--success-bg);color:var(--success)}
 .rt{flex:1;min-width:0}
@@ -208,7 +213,7 @@ button.brand-card{transition:transform var(--t1)}button.brand-card:active{transf
 .btn-accent{background:var(--gold-500);color:#1E1503}
 .btn-accent:active{background:#B5871F}
 .btn-sm{min-height:44px;padding:0 14px;font-size:14px;width:auto}
-@media (hover:hover){
+@media (hover:hover) and (pointer:fine){
   .btn-primary:hover{background:var(--green-700)}.btn-secondary:hover{background:#FBFAF6}.btn-danger:hover{background:#FDF6F4}.btn-tertiary:hover{background:var(--fill)}.btn-accent:hover{background:#D3A23A}
 }
 .spin{width:18px;height:18px;border-radius:50%;border:2px solid currentColor;border-right-color:transparent;animation:spin .7s linear infinite;flex:none}
@@ -291,7 +296,7 @@ input[type=date].inp{min-width:0;-webkit-appearance:none;appearance:none}
 .worth-res{margin-top:16px;padding-top:12px;border-top:1px solid var(--border)}
 .gift-stage{display:grid;place-items:center;padding:20px 0 8px;background:radial-gradient(60% 70% at 50% 45%,var(--gold-50),transparent 70%)}
 .gift-stage svg{filter:drop-shadow(0 10px 18px rgba(17,32,22,.22));transition:transform var(--t3) var(--spring)}
-.gift-stage svg:hover{transform:rotate(-3deg) scale(1.02)}
+@media (hover:hover) and (pointer:fine){.gift-stage svg:hover{transform:rotate(-3deg) scale(1.02)}}
 
 /* tags (status) */
 .tag{display:inline-flex;align-items:center;gap:4px;height:24px;padding:0 8px;border-radius:var(--r-xs);font:600 12px/1 var(--compact);white-space:nowrap;flex:none}
@@ -481,6 +486,9 @@ button.notice{transition:transform var(--t1)}button.notice:active{transform:scal
 .rc-head .end{margin-left:auto;display:flex;align-items:center;gap:4px}
 .rc-main{display:flex;align-items:flex-end;justify-content:space-between;gap:12px;margin-top:12px}
 .rc-lbl{font-size:13px;color:var(--text-2)}
+/* the change since opening sits beside the price it describes, in a row that's always its height: in the header it
+   squeezed the subtitle onto two lines on 360 px phones, and the cards jumped when it appeared */
+.rc-buy{display:flex;align-items:center;gap:8px;height:20px}.rc-buy .tag{height:20px;padding:0 6px}
 .rc-price{font:600 30px/1.2 var(--serif);color:var(--green-900);margin-top:2px}
 .rc-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:12px;padding-top:12px;border-top:1px solid var(--border)}
 .rc-grid>div{display:flex;flex-direction:column;justify-content:space-between}
@@ -717,7 +725,7 @@ button.notice{transition:transform var(--t1)}button.notice:active{transform:scal
 .mark::after{content:'';position:absolute;inset:0;border-radius:50%;border:2px solid currentColor;opacity:0;animation:ringOut 1s .35s var(--ease) both}
 
 /* desktop pointer: cards lift slightly */
-@media (hover:hover){.pcard:hover,.rc:hover{transform:translateY(-2px);box-shadow:var(--e2)}.pcard,.rc{transition:transform var(--t2) var(--ease),box-shadow var(--t2)}}
+@media (hover:hover) and (pointer:fine){.pcard:hover,.rc:hover{transform:translateY(-2px);box-shadow:var(--e2)}.pcard,.rc{transition:transform var(--t2) var(--ease),box-shadow var(--t2)}}
 
 
 /* rate cards: each carries its metal. Gold is warm champagne, silver is cool platinum:
@@ -767,6 +775,15 @@ button.notice{transition:transform var(--t1)}button.notice:active{transform:scal
    frame, and the header and tab bar are always over scrolling content, which costs budget phones smooth scrolling. */
 .android .nav::before,.android .tabbar,.android .push,.android .actionbar,.android .toast,.android .offline{-webkit-backdrop-filter:none;backdrop-filter:none}
 .android .nav::before,.android .actionbar{background:var(--bg)}.android .tabbar,.android .push{background:#fff}
+/* The Android app: the light sweeps over the header, the rate cards, the hero cards and the product pictures play
+   twice and then rest off the card. Looping forever, they kept the GPU drawing 60 frames a second on a screen where
+   nothing was happening (up to 14 at once on Rates, one per product on Buy), which costs mid-range phones smooth
+   scrolling, battery and heat. The live-rates dot keeps pulsing: it means something. */
+.android .shine::after,.android .home-head::after,.android .brand-card::after,.android .rc.gold::before,.android .rc.silver::before,.android .rc-sheen{animation-iteration-count:2;animation-fill-mode:both}
+/* Press feedback for the controls that had none: it shows the moment a finger lands, like a native control */
+.linkbtn{transition:opacity var(--t1) var(--ease)}.linkbtn:not([disabled]):active{opacity:.55}
+.seg button:not(.on):active{color:var(--text)}
+.faq-q:active,.check:not([disabled]):active{opacity:.7}
 @media (prefers-reduced-motion:reduce){
   *,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;animation-delay:0ms!important;transition-duration:.01ms!important}
   .coin .ring,.mark svg path,.ch-line,.spark .sl{stroke-dashoffset:0}
