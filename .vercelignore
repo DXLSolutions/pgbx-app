@@ -7,3 +7,4 @@ scripts
 PGBX-source.txt
 PGBX-audit-*.md
 docs
+eslint.config.mjs

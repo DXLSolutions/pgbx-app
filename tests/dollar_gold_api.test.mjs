@@ -40,7 +40,6 @@ async function staffAccount(role, { mustChange = false, dealer = null } = {}) {
     [email, 'Staff ' + role, role, dealer, hashPassword(password), secret, mustChange]);
   return { email, password, secret };
 }
-async function staffToken(s, ip) { return ok(await call('POST', '/api/v1/staff/login', { body: { email: s.email, password: s.password, cookie: false }, ip })).token; }
 
 before(async () => {
   db = await createMemoryDb(); await db.query(`update settings set value = 'false' where key = 'rate_chat_required'`);

@@ -238,7 +238,7 @@ async function journey() {
   const u = await customer(), src = fs.readFileSync(new URL('../../server/api.mjs', import.meta.url), 'utf8');
   const routes = [...src.matchAll(/^route\('(\w+)', '([^']+)'/gm)].map(m => [m[1], m[2]])
     .filter(([m, p]) => !/logout|account\/close|auth\/lock|staff\/password/.test(p) && !(m !== 'GET' && /admin\/(settings|staff|dealers|products)/.test(p)));
-  const vals = [null, '', 0, -1, 1.5, 1e308, 99999999999999999999, true, [], {}, [null], 'x'.repeat(5000), '\u0000', 'a\u0000b', '\ud800', '😀'.repeat(50), "'; drop table ledger; --", '2026-02-31', 'NaN', [[[[]]]], { lines: [{ product_id: null, units: '1e9' }] }, { units: 1e20 }, { grams: 1e-30 }, [{ productId: 'g-1g', units: 1e9 }]];
+  const vals = [null, '', 0, -1, 1.5, 1e308, 1e20, true, [], {}, [null], 'x'.repeat(5000), '\u0000', 'a\u0000b', '\ud800', '😀'.repeat(50), "'; drop table ledger; --", '2026-02-31', 'NaN', [[[[]]]], { lines: [{ product_id: null, units: '1e9' }] }, { units: 1e20 }, { grams: 1e-30 }, [{ productId: 'g-1g', units: 1e9 }]];
   const fields = [...new Set([...src.matchAll(/body\.(\w+)/g)].map(m => m[1]))];
   const r = await run(`${routes.length} routes with nonsense`, async () => {
     const jobs = [];

@@ -60,7 +60,7 @@ async function robot(name, { url, width, height, flaky, seed }) {
       if (t.trim().length < 15) { await wait(1500); if ((await page.evaluate(() => document.body.innerText)).trim().length < 15) { await problem('blank screen', page.url()); await page.reload(); await wait(2000); } continue; }
       const odd = t.match(/.{0,40}(\bundefined\b|\bNaN\b|\[object |Invalid Date|\bInfinity\b).{0,40}/); if (odd) await problem('broken text', odd[0]);
       const h = (t.split('\n').find(x => x.trim()) || '').slice(0, 40);
-      const wide = await page.evaluate(() => { const el = document.querySelector('.app, .phone-screen, #app') || document.documentElement; return document.documentElement.scrollWidth - innerWidth > 2 ? document.documentElement.scrollWidth - innerWidth : 0; });
+      const wide = await page.evaluate(() => { return document.documentElement.scrollWidth - innerWidth > 2 ? document.documentElement.scrollWidth - innerWidth : 0; });
       if (wide) await problem('wider than the screen', `${wide}px on "${h}"`);
       seen.add(h);
       // the ways in: log in, PIN
