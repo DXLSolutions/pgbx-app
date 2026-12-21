@@ -172,9 +172,11 @@ const cachedRates = async (db, fetchRates, opts) => (fetchRates === fetchLiveRat
 
 // Keep a recent rate snapshot: every price lock uses the server's own snapshot (Rule 1).
 async function ensureRates(db, fetchRates) {
-  const s = await db.one(`select *, extract(epoch from now() - fetched_at) as age from rate_snapshots order by id desc limit 1`);
-  const stale = Number((await db.one(`select setting_int('rate_stale_seconds') as v`)).v);
-  if (s && s.age < stale / 2) return s;
+  const [s, staleRow] = await Promise.all([
+    db.one(`select *, extract(epoch from now() - fetched_at) as age from rate_snapshots order by id desc limit 1`),
+    db.one(`select setting_int('rate_stale_seconds') as v`),
+  ]);
+  if (s && s.age < Number(staleRow.v) / 2) return s;
   const set = await settingsMap(db);
   const d = await cachedRates(db, fetchRates, { spread: set.spread || undefined }).catch(() => null);
   if (!validRates(d) || !sourceFresh(d) || !plausible(d, s)) return s;   // the lock function refuses stale prices
@@ -256,12 +258,14 @@ route('GET', '/products', {}, async ({ db, fetchRates }) => {
 // Live prices for the production app, priced with PGBX's own spread and premiums (the same inputs as a price lock).
 // Each answer is also recorded as a rate snapshot (at most every 5 s), so what customers see is what they can lock.
 route('GET', '/rates', {}, async ({ db, res, fetchRates }) => {
-  const set = await settingsMap(db);
-  const premiums = Object.fromEntries((await db.query(`select id, premium_pkr from products`)).map(r => [r.id, r.premium_pkr]));
-  const d = await cachedRates(db, fetchRates, { spread: set.spread || undefined, premiums }).catch(() => null);
+  const [set, premiumRows] = await Promise.all([settingsMap(db), db.query(`select id, premium_pkr from products`)]);
+  const premiums = Object.fromEntries(premiumRows.map(r => [r.id, r.premium_pkr]));
+  const [d, last] = await Promise.all([
+    cachedRates(db, fetchRates, { spread: set.spread || undefined, premiums }).catch(() => null),
+    db.one(`select *, extract(epoch from now() - fetched_at) as age from rate_snapshots order by id desc limit 1`),
+  ]);
   if (!validRates(d)) fail(502, 'RATES_DOWN', 'Live rates are unavailable right now.');
   if (!sourceFresh(d)) fail(502, 'RATES_STALE_SOURCE', 'Live rates are delayed right now. Buying is paused until they update.');
-  const last = await db.one(`select *, extract(epoch from now() - fetched_at) as age from rate_snapshots order by id desc limit 1`);
   if (!plausible(d, last)) {
     console.error('PGBX rates: implausible jump, not recorded', d.metals.gold.buyTola, last && last.gold_buy_tola);
     fail(502, 'RATES_CHECK', 'Live rates are being checked. Buying is paused until they’re confirmed.');
@@ -398,25 +402,31 @@ route('POST', '/auth/logout', { auth: 'customer', allowLocked: true }, async ({ 
 
 // ---------- customer: profile and wallet ----------
 async function walletOf(db, customerId) {
-  const snap = await db.one(`select * from rate_snapshots order by id desc limit 1`);
-  const rows = await db.query(`select h.product_id, h.units, reserved_of($1, h.product_id) as reserved, p.metal, p.label, p.grams::float8 as grams
-    from v_holdings h join products p on p.id = h.product_id where h.customer_id = $1 order by p.sort`, [customerId]);
+  const [snap, rows, micro] = await Promise.all([
+    db.one(`select * from rate_snapshots order by id desc limit 1`),
+    db.query(`select h.product_id, h.units, reserved_of($1, h.product_id) as reserved, p.metal, p.label, p.grams::float8 as grams
+      from v_holdings h join products p on p.id = h.product_id where h.customer_id = $1 order by p.sort`, [customerId]),
+    db.one(`select micro_grams($1) g`, [customerId]),
+  ]);
   const sell = m => (snap ? (m === 'gold' ? snap.gold_sell_tola : snap.silver_sell_tola) / TOLA : 0);
   const holdings = rows.map(r => ({ ...r, value_pkr: Math.round(r.units * r.grams * sell(r.metal)) }));
-  const g = Number((await db.one(`select micro_grams($1) g`, [customerId])).g);
+  const g = Number(micro.g);
   const gold_savings = { grams: g, value_pkr: snap ? Math.floor(g * Math.round(snap.gold_sell_tola / TOLA * 100) / 100) : 0 };     // as a sale would pay
   return { holdings, gold_savings, total_value_pkr: holdings.reduce((a, h) => a + h.value_pkr, 0) + gold_savings.value_pkr, priced_at: snap?.fetched_at || null };
 }
-route('GET', '/me', { auth: 'customer' }, async ({ db, customer }) => {
+route('GET', '/me', { auth: 'customer' }, async ({ db, customer, forSync }) => {
   const c = customer;
-  return {
+  const me = {
     profile: { id: c.id, phone: c.phone, name: c.name, cnic: c.cnic, dob: c.dob, email: c.login_email || c.email, address: c.address },
     kyc: { status: c.kyc_status, at: c.kyc_at },
     notifPrefs: { push: c.notif_prefs?.push !== false, alerts: c.notif_prefs?.alerts !== false },
     terms: { version: c.terms_version || null, at: c.terms_accepted_at || null },
-    wallet: await walletOf(db, c.id),
-    unread: (await db.one(`select count(*)::int n from notifications where customer_id = $1 and read_at is null`, [c.id])).n,
   };
+  // /sync leaves these out: the app works out the wallet and the unread count from the ledger and notifications that
+  // arrive in the same answer, and these two cost four database round trips on every sync.
+  if (forSync) return me;
+  const [wallet, unread] = await Promise.all([walletOf(db, c.id), db.one(`select count(*)::int n from notifications where customer_id = $1 and read_at is null`, [c.id])]);
+  return { ...me, wallet, unread: unread.n };
 });
 
 // The customer accepts a version of the terms and privacy policy (at login, and again when they change)
@@ -663,10 +673,14 @@ route('POST', '/payments/webhook', { webhook: true }, async ({ db, raw, body, re
 });
 
 route('GET', '/ledger', { auth: 'customer' }, async ({ db, customer, query }) => {
-  const from = isoDate(query.from) ? query.from : '2000-01-01', to = isoDate(query.to) ? query.to : '2999-12-31';   // real dates only
-  const entries = await db.query(`select l.id, l.product_id, l.delta, l.reason, l.ref, l.unit_price_pkr, l.created_at from ledger l
-    where customer_id = $1 and created_at >= $2::date and created_at < $3::date + 1 order by created_at limit 5000`, [customer.id, from, to]);
-  const opening = await db.query(`select product_id, sum(delta)::int units from ledger where customer_id = $1 and created_at < $2::date group by 1 having sum(delta) <> 0`, [customer.id, from]);
+  const ranged = isoDate(query.from);
+  const from = ranged ? query.from : '2000-01-01', to = isoDate(query.to) ? query.to : '2999-12-31';   // real dates only
+  const [entries, opening] = await Promise.all([
+    db.query(`select l.id, l.product_id, l.delta, l.reason, l.ref, l.unit_price_pkr, l.created_at from ledger l
+      where customer_id = $1 and created_at >= $2::date and created_at < $3::date + 1 order by created_at limit 5000`, [customer.id, from, to]),
+    // nothing is older than the default start, so without a start date there is no opening balance to look up
+    ranged ? db.query(`select product_id, sum(delta)::int units from ledger where customer_id = $1 and created_at < $2::date group by 1 having sum(delta) <> 0`, [customer.id, from]) : [],
+  ]);
   return { from, to, opening, entries };
 });
 
@@ -817,8 +831,7 @@ const lotsOf = `(select coalesce(json_agg(json_build_object('ref', l.ref, 'grams
 // Today's price of $1 of gold (public, so guests can see it)
 route('GET', '/micro/quote', {}, async ({ db, fetchRates }) => {
   await ensureRates(db, fetchRates).catch(() => {});
-  const set = await settingsMap(db);
-  const s = await db.one(`select *, extract(epoch from now() - fetched_at) as age from rate_snapshots order by id desc limit 1`);
+  const [set, s] = await Promise.all([settingsMap(db), db.one(`select *, extract(epoch from now() - fetched_at) as age from rate_snapshots order by id desc limit 1`)]);
   const fresh = !!s && s.usd_pkr !== null && s.age < Number(set.rate_stale_seconds);
   const usd = Number(set.micro_usd), usdPkr = s && s.usd_pkr !== null ? Number(s.usd_pkr) : null;
   const buyGram = s ? Math.round(s.gold_buy_tola / TOLA * 100) / 100 : null, sellGram = s ? Math.round(s.gold_sell_tola / TOLA * 100) / 100 : null;
@@ -828,11 +841,14 @@ route('GET', '/micro/quote', {}, async ({ db, fetchRates }) => {
     fresh, at: s ? s.fetched_at : null } };
 });
 route('GET', '/micro', { auth: 'customer' }, async ({ db, customer }) => {
-  const snap = await db.one(`select gold_sell_tola from rate_snapshots order by id desc limit 1`);
-  const grams = Number((await db.one(`select micro_grams($1) g`, [customer.id])).g);
-  const txns = await db.query(`select t.*, o.ref as order_ref, ${lotsOf} as lots from micro_txns t left join micro_orders o on o.id = t.order_id
-    where t.customer_id = $1 and (t.side = 'sell' or t.status in ('credited', 'refund_due') or t.created_at > now() - interval '1 hour') order by t.created_at desc, t.ref limit 300`, [customer.id]);
-  const orders = await db.query(`select id, ref, units, unit_pkr, total_pkr, status, note, created_at from micro_orders where customer_id = $1 order by created_at desc limit 50`, [customer.id]);
+  const [snap, micro, txns, orders] = await Promise.all([
+    db.one(`select gold_sell_tola from rate_snapshots order by id desc limit 1`),
+    db.one(`select micro_grams($1) g`, [customer.id]),
+    db.query(`select t.*, o.ref as order_ref, ${lotsOf} as lots from micro_txns t left join micro_orders o on o.id = t.order_id
+      where t.customer_id = $1 and (t.side = 'sell' or t.status in ('credited', 'refund_due') or t.created_at > now() - interval '1 hour') order by t.created_at desc, t.ref limit 300`, [customer.id]),
+    db.query(`select id, ref, units, unit_pkr, total_pkr, status, note, created_at from micro_orders where customer_id = $1 order by created_at desc limit 50`, [customer.id]),
+  ]);
+  const grams = Number(micro.g);
   return { gold: { grams, value_pkr: snap ? Math.floor(grams * Math.round(snap.gold_sell_tola / TOLA * 100) / 100) : null }, transactions: txns.map(microTxnDto), orders };
 });
 route('POST', '/micro/buy', { auth: 'customer' }, async ({ db, customer, body, fetchRates }) => {
@@ -1644,17 +1660,23 @@ function publicLimit(req) {
 
 // ---------- entry point ----------
 // Everything the app's signed-in screens show, in one request instead of eleven (the app asks every 20 s while open).
-// Each part is the same answer as its own route; a part that fails is listed in `failed` and the rest still arrive.
+// Each part is the same answer as its own route, except that `me` leaves out wallet and unread (see /me); a part that
+// fails is listed in `failed` and the rest still arrive.
 const SYNC_PARTS = { me: '/me', orders: '/orders', ledger: '/ledger', redemptions: '/redemptions', notifications: '/notifications', alerts: '/alerts',
   appraisals: '/appraisals', gifts: '/gifts', micro: '/micro', chats: '/chats', barSales: '/bars/sales' };
+const SYNC_HANDLERS = Object.entries(SYNC_PARTS).map(([name, path]) => [name, routes.find(x => x.method === 'GET' && x.re.test(path) && x.opts.auth === 'customer').handler]);
 route('GET', '/sync', { auth: 'customer' }, async ctx => {
   await limit(ctx.db, 'sync:' + ctx.customer.id, 60, 20, 'Refreshing too often. Wait a moment.');   // the app asks every 20 s
+  // The parts are independent reads, so they run together. The connection pool (3 per instance, see db.mjs) still caps
+  // how many queries are in flight, so this takes no more connections than before; it only stops them waiting in line.
+  const results = await Promise.allSettled(SYNC_HANDLERS.map(([, handler]) => handler({ ...ctx, params: {}, query: {}, forSync: true })));
   const parts = {}, failed = [];
-  for (const [name, path] of Object.entries(SYNC_PARTS)) {               // one after another: one database connection per customer
-    const r = routes.find(x => x.method === 'GET' && x.re.test(path) && x.opts.auth === 'customer');
-    try { parts[name] = await r.handler({ ...ctx, params: {}, query: {} }); }
-    catch (e) { if (name === 'me') throw e; failed.push(name); }
-  }
+  SYNC_HANDLERS.forEach(([name], i) => {
+    const r = results[i];
+    if (r.status === 'fulfilled') parts[name] = r.value;
+    else if (name === 'me') throw r.reason;                              // the account itself must load
+    else failed.push(name);
+  });
   return { parts, failed };
 });
 

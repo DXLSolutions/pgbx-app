@@ -154,6 +154,15 @@ test('one /sync request returns every part the app shows, each the same as its o
   assert.deepEqual(d.failed, []);
   for (const k of ['me', 'orders', 'ledger', 'redemptions', 'notifications', 'alerts', 'appraisals', 'gifts', 'micro', 'chats', 'barSales']) assert.ok(d.parts[k], k);
   assert.deepEqual(d.parts.orders, ok(await call('GET', '/api/v1/orders', { token: t })));
+  assert.deepEqual(d.parts.ledger, ok(await call('GET', '/api/v1/ledger', { token: t })));
+  assert.deepEqual(d.parts.micro, ok(await call('GET', '/api/v1/micro', { token: t })));
+  // `me` in /sync skips the wallet valuation and unread count (the app works both out from the other parts)
+  const me = ok(await call('GET', '/api/v1/me', { token: t }));
+  assert.ok(me.wallet && Number.isInteger(me.unread));
+  const { wallet, unread, ...rest } = me;
+  assert.deepEqual(d.parts.me, rest);
+  // the parts keep their order whatever order they finish in
+  assert.deepEqual(Object.keys(d.parts), ['me', 'orders', 'ledger', 'redemptions', 'notifications', 'alerts', 'appraisals', 'gifts', 'micro', 'chats', 'barSales']);
   err(await call('GET', '/api/v1/sync'), 401);
 });
 
