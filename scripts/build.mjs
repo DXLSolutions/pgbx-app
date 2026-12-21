@@ -32,7 +32,8 @@ const productionEnv = {
   setup(b) {
     b.onLoad({ filter: /\.js$/ }, async a => {
       if (!a.path.startsWith(ROOT + path.sep) || a.path.startsWith(path.join(ROOT, 'node_modules'))) return undefined;
-      const src = await fs.promises.readFile(a.path, 'utf8');
+      // (line endings normalised: a Windows checkout has CRLF, and the patterns below expect \n)
+      const src = (await fs.promises.readFile(a.path, 'utf8')).replace(/\r\n/g, '\n');
       if (a.path === ENV) {
         const fixed = src.replace(/const BUILD = [^\n]+\nconst LIVE = BUILD === 'production';\n/, '').replace(/^export \{ LIVE, /m, 'export { ');
         if (/const (BUILD|LIVE) =|export \{[^}]*\b(BUILD|LIVE)\b/.test(fixed)) throw new Error('src/env.js: the BUILD / LIVE lines changed; update scripts/build.mjs');
@@ -93,8 +94,9 @@ for (const f of ['favicon.svg', 'vendor/LICENSES.txt']) fs.copyFileSync(path.joi
 const push = String(process.env.PGBX_PUSH || '').split(',').map(x => x.trim()).filter(x => ['android', 'ios'].includes(x)).join(',');
 fs.writeFileSync(path.join(dist, 'bridge.js'), fs.readFileSync(path.join(ROOT, 'mobile', 'bridge.js'), 'utf8').replace('__PGBX_PUSH__', push));
 // The native app has no server to send security headers, so its policy is in the page: scripts only from the app
-// itself (plus Cloudflare's human check when PGBX switches it on), network only to the PGBX API.
-const csp = `default-src 'self'; script-src 'self' https://challenges.cloudflare.com ${FIREBASE_CSP.script}; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: ${FIREBASE_CSP.img}; connect-src ${api} ${FIREBASE_CSP.connect}; frame-src https://challenges.cloudflare.com ${FIREBASE_CSP.frame}; frame-ancestors 'none'; base-uri 'self'; form-action 'none'; object-src 'none'`;
+// itself (plus Cloudflare's human check when PGBX switches it on), network only to the PGBX API. (No frame-ancestors:
+// browsers ignore it in a <meta> policy and log an error; nothing can frame the app's WebView anyway.)
+const csp = `default-src 'self'; script-src 'self' https://challenges.cloudflare.com ${FIREBASE_CSP.script}; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: ${FIREBASE_CSP.img}; connect-src ${api} ${FIREBASE_CSP.connect}; frame-src https://challenges.cloudflare.com ${FIREBASE_CSP.frame}; base-uri 'self'; form-action 'none'; object-src 'none'`;
 const withBridge = fs.readFileSync(path.join(dist, 'index.html'), 'utf8')
   .replace('<link rel="icon" href="/favicon.svg"', '<link rel="icon" href="favicon.svg"')
   .replace(/<link rel="manifest"[^>]*>\n?/, '')
