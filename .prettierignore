@@ -1,0 +1,4 @@
+# This code base isn't formatted with Prettier (single quotes, long lines, compact one-line helpers). Editors with
+# format-on-save would rewrite whole files, including the vendored Preact and the generated bundles, burying real
+# changes in diffs and invalidating the build's source hash. ESLint (npm run lint) checks the code instead.
+*
