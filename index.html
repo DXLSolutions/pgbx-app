@@ -626,7 +626,10 @@ button.notice{transition:transform var(--t1)}button.notice:active{transform:scal
 
 /* logo stage: draw-in, then gentle breathing, glow and a passing light */
 .logo-stage{position:relative;display:grid;place-items:center}
-.logo-stage .halo{position:absolute;inset:-34%;border-radius:50%;background:radial-gradient(circle,rgba(226,182,90,.34),rgba(226,182,90,0) 62%);animation:glowPulse 5s ease-in-out infinite,fade 1.2s .3s both;pointer-events:none}
+/* the fade-in and the pulse are on two elements: stacked on one, both animating opacity, they couldn't run on the
+   compositor and the pulse cost the main thread a style recalculation every frame */
+.logo-stage .halo{position:absolute;inset:-34%;animation:fade 1.2s .3s both;pointer-events:none}
+.logo-stage .halo::before{content:'';position:absolute;inset:0;border-radius:50%;background:radial-gradient(circle,rgba(226,182,90,.34),rgba(226,182,90,0) 62%);animation:glowPulse 5s ease-in-out infinite}
 .logo-stage .floaty{position:relative;animation:breathe 6s 1.4s ease-in-out infinite}
 .logo-stage .sheen{position:absolute;inset:7%;border-radius:50%;overflow:hidden;pointer-events:none}
 .logo-stage .sheen i{position:absolute;top:-10%;bottom:-10%;left:0;width:32%;background:linear-gradient(100deg,transparent,rgba(255,240,200,.42),transparent);animation:sweep 5.5s 1.6s var(--ease) infinite;transform:translateX(-160%) skewX(-18deg)}
@@ -638,7 +641,8 @@ button.notice{transition:transform var(--t1)}button.notice:active{transform:scal
 .logo-stage .ring.r2{inset:-80%;border:1px solid rgba(226,182,90,.1);animation:spin 80s linear infinite reverse,fade 1.4s .8s both}
 .logo-stage .orbit{position:absolute;inset:-13%;border-radius:50%;pointer-events:none;animation:spin 7s linear infinite,fade .9s 1.3s both}
 .logo-stage .orbit i{position:absolute;top:-3.5px;left:50%;width:7px;height:7px;margin-left:-3.5px;border-radius:50%;background:#FFF3C8;box-shadow:0 0 10px 3px rgba(226,182,90,.75)}
-.logo-stage.orbiting .coin .dots{transform-box:fill-box;transform-origin:center;animation:spin 40s linear infinite}
+.logo-stage.orbiting .coin .dots{visibility:hidden}
+.logo-stage .dots-ring{position:absolute;inset:0;width:100%;height:100%;overflow:visible;pointer-events:none;animation:spin 40s linear infinite}
 
 
 /* Shariah compliant brand badge (on the green brand surfaces) */

@@ -403,10 +403,14 @@ function Coin({ size = 200, animate = false, label = 'PGBX logo' }) {
 const SHARIAH_APPROVED = false;
 const Shariah = ({ small }) => SHARIAH_APPROVED && html`<span class=${'shariah' + (small ? ' sm' : '')}><${Icon} n="shield" c="xs"/><span class="sh-t">Shariah compliant</span></span>`;
 
+// The turning dotted rim is its own small SVG laid over the coin and turned as a whole: a transform on an element inside
+// an SVG can't run on the compositor, so turning the coin's own rim re-laid out and repainted the logo every frame
+// (60 layouts a second for as long as the login or lock screen was open).
+const DotsRing = () => html`<svg class="dots-ring" viewBox="0 0 200 200" aria-hidden="true"><circle cx="100" cy="100" r="97" fill="none" stroke="#E2B65A" stroke-width="2.2" stroke-linecap="round" stroke-dasharray="0.1 7" opacity=".7"/></svg>`;
 const Logo = ({ size, animate = true, orbit = false }) => html`<div class=${'logo-stage' + (orbit ? ' orbiting' : '')} style=${{ width: size + 'px', height: size + 'px' }}>
   ${orbit && html`<span class="ring r2" aria-hidden="true"></span><span class="ring r1" aria-hidden="true"></span>`}
   <span class="halo" aria-hidden="true"></span>
-  <div class="floaty"><${Coin} size=${size} animate=${animate} /><span class="sheen" aria-hidden="true"><i></i></span>
+  <div class="floaty"><${Coin} size=${size} animate=${animate} />${orbit && html`<${DotsRing}/>`}<span class="sheen" aria-hidden="true"><i></i></span>
     ${orbit && html`<span class="orbit" aria-hidden="true"><i></i></span>`}</div>
 </div>`;
 
