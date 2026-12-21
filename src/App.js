@@ -6,7 +6,7 @@ import { DEALERS, P, PRODUCTS, initialDealerStock, kmTo, learnProduct, metalName
 import { applyLive, initialLedger, initialRates, priceOf, rateOf } from './data/rates.js';
 import { LIVE, TERMS_VERSION } from './env.js';
 import { PIN_COOLDOWN_AT, PIN_MAX_FAILS } from './lib/auth.js';
-import { fmt, fmtW, sameDay, uid } from './lib/format.js';
+import { buzz, fmt, fmtW, sameDay, uid } from './lib/format.js';
 import { fetchT } from './lib/net.js';
 import { pinOk, pinStore } from './lib/pin.js';
 import { AccountScreen, ChangePin, CloseAccount, InfoScreen } from './screens/account.js';
@@ -113,6 +113,7 @@ function App() {
   useEffect(() => { if (LIVE && phase === 'login' && st.authCfg.checked) Live.warmLogin(); }, [phase, st.authCfg.checked]);
 
   // Live rates: poll the server every 10 s (FR-R1). If it never answers, fall back to simulation.
+  const pollNow = useRef(null), syncNow = useRef(null);
   useEffect(() => {
     if (FEED_FAIL || FORCE_SIM) return;
     let alive = true, idx = 0, polling = false;
@@ -141,6 +142,7 @@ function App() {
     poll().then(ok => { if (!ok && alive) set(s => (s.rates.mode !== 'connecting' ? {} : LIVE
       ? { toast: { msg: 'Live prices are unavailable right now. Buying is paused until they’re back.', id: Math.random() } }
       : { rates: { ...s.rates, mode: 'sim', updatedAt: Date.now() }, toast: { msg: 'Live rates are unavailable. Showing simulated rates.', id: Math.random() } })); });
+    pollNow.current = poll;                          // pull to refresh fetches the rates at once
     // Nothing is fetched while the app is in the background; prices are fetched again the moment it comes back
     const t = setInterval(() => { if (document.visibilityState !== 'hidden') poll(); }, POLL_MS);
     const back = () => { if (document.visibilityState === 'visible') poll(); };
@@ -1051,7 +1053,7 @@ function App() {
   // Tell the browser which colour sits behind the system status bar (Safari on iOS 26 fades the page into it),
   // so the top of the screen stays crisp: dark green on green screens, cream on cream screens.
   useEffect(() => {
-    const c = darkTop ? '#0B4A2C' : '#F7F4EC';
+    const c = darkTop ? '#0B4A2C' : matchMedia('(prefers-color-scheme: dark)').matches ? '#111B15' : '#F7F4EC';   // cream, or the dark theme's background
     document.documentElement.style.backgroundColor = c;
     const m = document.querySelector('meta[name="theme-color"]'); if (m) m.setAttribute('content', c);
   }, [darkTop]);
@@ -1092,10 +1094,63 @@ function App() {
     };
     addEventListener('popstate', onPop); return () => removeEventListener('popstate', onPop);
   }, []);
+  // Android's back button on a first-level screen (mobile/bridge.js asks before sending the app to the background):
+  // it closes an open dialog, then returns to Rates, the first tab. Answers true when it did something.
+  useEffect(() => {
+    window.PGBXBackRoot = () => {
+      const s = stRef.current;
+      if (phaseRef.current !== 'app' || s.stack.length) return false;
+      if (s.dialog) { if (!s.dialog.required) set({ dialog: null }); return true; }
+      if (s.tab !== 'rates') { aRef.current.tab('rates'); return true; }
+      return false;
+    };
+    return () => { delete window.PGBXBackRoot; };
+  }, []);
 
   // Activity (for auto-lock) is noted with passive listeners: a non-passive touchmove or wheel listener on the app's
   // root would make every scroll wait for JavaScript before it can move.
   const deviceRef = useRef(null);
+  // Pull to refresh on Rates and Wallet: pulled down at the top of the list, an indicator follows the finger with
+  // resistance (the list stays put); past the line the phone ticks, and on release the rates and the account are fetched
+  // again. Passive listeners: scrolling never waits for this code. The indicator is moved directly, not redrawn.
+  const ptrRef = useRef(null);
+  syncNow.current = sync;
+  useEffect(() => {
+    const dev = deviceRef.current; if (!dev) return;
+    const MAX = 100, ARM = 64;
+    let y0 = null, dist = 0, armed = false, busy = false, scroller = null;
+    const show = (d, cls) => { const el = ptrRef.current; if (!el) return;
+      el.className = 'ptr' + (cls ? ' ' + cls : ''); el.style.transform = `translateY(${d}px)`; el.style.opacity = String(cls === 'busy' ? 1 : Math.min(1, d / ARM));
+      el.firstChild.style.transform = cls === 'busy' ? '' : `rotate(${Math.round(d * 3.6)}deg)`; };
+    const can = () => { const s = stRef.current;
+      return phaseRef.current === 'app' && !s.stack.length && !s.dialog && (s.tab === 'rates' || (s.tab === 'wallet' && !s.guest)); };
+    const start = e => {
+      if (busy || e.touches.length !== 1 || !can()) return;
+      scroller = dev.querySelector('.view .scroll');
+      if (!scroller || scroller.scrollTop > 0 || !scroller.contains(e.target)) return;
+      y0 = e.touches[0].clientY; dist = 0; armed = false;
+    };
+    const move = e => {
+      if (y0 === null) return;
+      const dy = e.touches[0].clientY - y0;
+      if (dy <= 0 || scroller.scrollTop > 0) { if (dist) show(0); dist = 0; armed = false; if (scroller.scrollTop > 0) y0 = null; return; }
+      dist = MAX * (1 - Math.exp(-dy / (MAX * 1.6)));
+      if (!armed && dist >= ARM) { armed = true; buzz(); } else if (armed && dist < ARM) armed = false;
+      show(dist, armed ? 'armed' : 'pull');
+    };
+    const end = async () => {
+      if (y0 === null) return; y0 = null;
+      if (!armed) { if (dist) show(0, 'back'); dist = 0; return; }
+      busy = true; armed = false; dist = 0; show(ARM * 0.75, 'busy');
+      const quiet = p => Promise.resolve(p).catch(() => {});
+      await Promise.all([quiet(pollNow.current && pollNow.current()), quiet(syncNow.current && syncNow.current()), new Promise(r => setTimeout(r, 600))]);
+      busy = false; show(0, 'back');
+    };
+    const o = { passive: true };
+    const evs = [['touchstart', start], ['touchmove', move], ['touchend', end], ['touchcancel', end]];
+    evs.forEach(([n, f]) => dev.addEventListener(n, f, o));
+    return () => evs.forEach(([n, f]) => dev.removeEventListener(n, f, o));
+  }, []);
   useEffect(() => {
     const el = deviceRef.current; if (!el) return;
     const active = () => { lastActive.current = Date.now(); };
@@ -1131,28 +1186,43 @@ function App() {
           ${TABS.map(([k, l]) => html`<button class=${'tab' + (st.tab === k ? ' on' : '')} onClick=${() => A.tab(k)} aria-current=${st.tab === k ? 'page' : null}>
             <span class="tab-icon"><${Icon} n=${k}/>${st.guest && !OPEN_TABS.includes(k) ? html`<span class="lk" aria-label="Log in required"><${Icon} n="lock" c="xs"/></span>` : ''}</span><span class="tab-label">${l}</span></button>`)}
         </div></nav>`}
+        <div class="ptr" ref=${ptrRef} aria-hidden="true"><span><${Icon} n="refresh" c="sm"/></span></div>
         ${st.offline && html`<div class="offline" role="status"><${Icon} n="wifiOff" c="sm"/> Offline. Prices update when you reconnect.</div>`}
         ${st.banner && html`<${PushBanner} n=${st.banner} onOpen=${() => (st.banner.link ? A.openLink(st.banner.link) : set(s => ({ banner: null, stack: [...s.stack, { name: 'inbox' }], navDir: 'fwd' })))} />`}
         ${st.toast && html`<div class="toast" key=${st.toast.id} role="status"><${Icon} n="check" c="sm"/><span class="grow">${st.toast.msg}</span>
           ${st.toast.action && html`<button class="toast-act" onClick=${() => { st.toast.action.fn(); set({ toast: null }); }}>${st.toast.action.label}</button>`}</div>`}
-        ${st.dialog && html`<${Dialog} d=${st.dialog} onClose=${A.closeDialog} />`}
+        <${DialogHost} d=${st.dialog} onClose=${A.closeDialog} />
       </div>`}
     </div>
   </div>`;
 }
 
 // Confirmation sheet. Focus moves to the safe choice; Escape or tapping outside cancels.
-function Dialog({ d, onClose }) {
+// A dialog slides back down when it closes instead of vanishing: the one that just closed stays on screen for the
+// length of the exit (inert, so nothing in it can be pressed), then goes. A new dialog replaces it at once.
+const DIALOG_EXIT_MS = 200;
+function DialogHost({ d, onClose }) {
+  const last = useRef(null), key = useRef(0), [, redraw] = useState(0);
+  if (d && d !== last.current) { last.current = d; key.current++; }
+  const leaving = !d && !!last.current;
+  useEffect(() => {
+    if (!leaving) return;
+    const t = setTimeout(() => { last.current = null; redraw(x => x + 1); }, DIALOG_EXIT_MS);
+    return () => clearTimeout(t);
+  }, [leaving]);
+  return last.current ? html`<${Dialog} key=${key.current} d=${last.current} onClose=${onClose} leaving=${leaving} />` : null;
+}
+function Dialog({ d, onClose, leaving }) {
   const ref = useRef(null);
   useEffect(() => {
     const prev = document.activeElement;
     const b = ref.current && ref.current.querySelector('[data-cancel]'); if (b) b.focus({ preventScroll: true });
-    const esc = e => { if (e.key === 'Escape' && !d.required) onClose(); };     // a required question can't be dismissed
+    const esc = e => { if (e.key === 'Escape' && !d.required && !(ref.current && ref.current.closest('.leaving'))) onClose(); };     // a required question can't be dismissed
     addEventListener('keydown', esc);
     return () => { removeEventListener('keydown', esc); try { prev && prev.focus && prev.focus({ preventScroll: true }); } catch (e) { } };
   }, []);
   const ok = () => { onClose(); d.onConfirm && d.onConfirm(); };
-  return html`<div class="scrim" onClick=${e => { if (e.target === e.currentTarget && !d.required) onClose(); }}>
+  return html`<div class=${'scrim' + (leaving ? ' leaving' : '')} inert=${leaving || undefined} onClick=${e => { if (e.target === e.currentTarget && !d.required && !leaving) onClose(); }}>
     <div class="dialog" ref=${ref} role="alertdialog" aria-modal="true" aria-labelledby="dlg-t" aria-describedby="dlg-b">
       <h2 id="dlg-t">${d.title}</h2>${d.body && html`<p id="dlg-b">${d.body}</p>`}
       <div class="stack-btns">

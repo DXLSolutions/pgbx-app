@@ -205,6 +205,9 @@ function PinPad({ onComplete, ok, err = 0, showFace, onFace, disabled, faceLabel
     }, 160);
     return () => clearTimeout(t);
   }, [pin]);
+  // a wrong PIN knocks twice, a right one confirms (err counts the wrong tries)
+  useEffect(() => { if (err > 0) buzz('error'); }, [err]);
+  useEffect(() => { if (ok) buzz('success'); }, [ok]);
   const off = disabled || wait || ok;
   const press = d => { if (off) return; buzz(); setPin(p => (p.length < 4 ? p + d : p)); };
   const del = () => { if (!off) setPin(p => p.slice(0, -1)); };

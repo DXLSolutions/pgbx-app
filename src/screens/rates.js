@@ -187,7 +187,7 @@ function HistoryScreen({ S, A, metal: m0 }) {
       <div class="card" style="margin-top:12px">
         <div class="between" style="align-items:flex-start">
           <div><div class="small muted">${metalName(metal)} buy price per tola</div>
-            <div style="font:600 28px/1.2 var(--serif);color:var(--green-900);margin-top:2px"><${Odo} value=${r.buyTola} flash=${S.rates.tick} /></div></div>
+            <div style="font:600 28px/1.2 var(--serif);color:var(--ink);margin-top:2px"><${Odo} value=${r.buyTola} flash=${S.rates.tick} /></div></div>
           ${stats && html`<span class=${'tag ' + (stats.chg >= 0 ? 'success' : 'danger')}>${pct(stats.chg)} ${rangeName}</span>`}
         </div>
         <div style="margin-top:16px"><${Seg} label="Period" items=${[['day', 'Day'], ['week', 'Week'], ['month', 'Month']]} value=${range} onChange=${setRange} /></div>

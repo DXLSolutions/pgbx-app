@@ -1,10 +1,10 @@
 // Buying bars: the product list, product, cart, payment, processing and receipt.
-import { html, useEffect, useState } from '../../vendor/htm-preact-standalone-3.1.1.module.js';
+import { html, useEffect, useRef, useState } from '../../vendor/htm-preact-standalone-3.1.1.module.js';
 import { DAY_LIMIT, LOCK_S, MAX_UNITS, RATE_CHAT, WA_PAY, payLabel } from '../config.js';
 import { P, PRODUCTS, metalName, pname } from '../data/catalog.js';
 import { priceOf, rateOf } from '../data/rates.js';
 import { LIVE } from '../env.js';
-import { dt, fmt, fmtW } from '../lib/format.js';
+import { buzz, dt, fmt, fmtW } from '../lib/format.js';
 import { RateNotice } from './chat.js';
 import { fmtG, microQuote } from './micro.js';
 import { KycCta } from './rates.js';
@@ -201,6 +201,9 @@ function Processing({ fail, kind }) {
 
 function Receipt({ S, A, oid, showBack }) {
   const o = S.orders.find(x => x.id === oid);
+  // straight after paying (not when opened from the inbox), the phone confirms the moment the metal is credited, once
+  const felt = useRef(false), credited = !!o && o.status === 'credited';
+  useEffect(() => { if (credited && !showBack && !felt.current) { felt.current = true; buzz('success'); } }, [credited]);
   if (!o) return html`<div class="page"><${TopBar} title="Receipt" onBack=${A.back} /><div class="scroll"><${Empty} icon="receipt" title="Receipt not found" body="It may still be loading. Pull to refresh your wallet or try again in a moment." /></div></div>`;
   // credited | flagged (with operations) | pending (waiting for the payment) | refunded | failed | expired
   const flagged = o.status === 'flagged' || o.status === 'pending';

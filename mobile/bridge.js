@@ -99,7 +99,9 @@ if (C && C.isNativePlatform && C.isNativePlatform()) {
   }
 
   if (P.App) {
-    P.App.addListener('backButton', ({ canGoBack }) => { if (canGoBack) history.back(); else P.App.minimizeApp(); });
+    // At the app's first level there's no page to go back to: the app may still use back itself (close a dialog, go
+    // to the first tab, as Android apps do) before the app goes to the background.
+    P.App.addListener('backButton', ({ canGoBack }) => { if (canGoBack) history.back(); else if (!(window.PGBXBackRoot && window.PGBXBackRoot())) P.App.minimizeApp(); });
     // Background and back: the app locks itself after a short time away (see app.js)
     P.App.addListener('pause', () => window.dispatchEvent(new Event('pgbx-pause')));
     P.App.addListener('resume', () => window.dispatchEvent(new Event('pgbx-resume')));

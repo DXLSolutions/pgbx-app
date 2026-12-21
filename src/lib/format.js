@@ -33,7 +33,10 @@ const rel = (ts, now = Date.now()) => {
   return `${F.dayMon.format(d)}, ${hm}`;
 };
 const dur = ms => { const s = Math.max(0, Math.floor(ms / 1000)); return `${Math.floor(s / 3600)}h ${String(Math.floor(s % 3600 / 60)).padStart(2, '0')}m ${String(s % 60).padStart(2, '0')}s`; };
-const buzz = () => { try { navigator.vibrate && navigator.vibrate(6); } catch (e) { } };
+// Haptics (Android; iOS's WebView has no vibration API). A short tick for a key press, a double knock for a mistake,
+// a rising pair for something done. Android needs the VIBRATE permission (mobile/android AndroidManifest.xml).
+const HAPTIC = { tick: 6, error: [28, 60, 28], success: [12, 50, 24] };
+const buzz = (kind = 'tick') => { try { navigator.vibrate && navigator.vibrate(HAPTIC[kind] || HAPTIC.tick); } catch (e) { } };
 function mulberry(seed) { return () => { seed |= 0; seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
 const sameDay = (a, b) => new Date(a).toDateString() === new Date(b).toDateString();
 const maskCnic = c => (c ? c.slice(0, 5) + '-•••••••-' + c.slice(-1) : '');
