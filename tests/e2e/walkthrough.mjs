@@ -143,9 +143,11 @@ const browser = await chromium.launch({ executablePath: fs.existsSync('/opt/pw-b
     await page.waitForFunction(() => !document.querySelector('.splash'), null, { timeout: 10000 }).catch(() => {});
     await page.getByRole('button', { name: 'Browse rates as a guest' }).click(); await wait(800);
     check('a guest sees the rates', /Browsing as a guest/.test(await text(page)));
-    await page.getByRole('button', { name: 'Log in', exact: true }).first().click(); await wait(800);
+    await page.getByRole('button', { name: 'Log in', exact: true }).first().click();
+    const loginHeading = page.getByRole('heading', { name: /^(Create your account|Log in)$/ });
+    await loginHeading.waitFor({ state: 'visible', timeout: 5000 });
     const t = await text(page);
-    check('a guest can go to log in from the rates', /Create your account|Log in/.test(t) && !/Something went wrong/.test(t));
+    check('a guest can go to log in from the rates', await loginHeading.isVisible() && !/Something went wrong/.test(t));
     check('no script errors (guest)', errors.length === 0, errors.slice(0, 3).join(' / '));
   } catch (e) { check('walkthrough (guest) ran to the end', false, e.message.split('\n')[0]); await shot(page, 'zz-guest-failure'); }
   await ctx.close(); srv.kill();
