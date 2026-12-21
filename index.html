@@ -276,8 +276,8 @@ input[type=date].inp{min-width:0;-webkit-appearance:none;appearance:none}
 .pw{position:relative;display:block}
 .pw .inp{padding-right:72px}
 .pw .linkbtn{position:absolute;right:4px;top:0;height:100%;min-height:0;padding:0 12px}
-.google{margin-top:16px;gap:10px}
-.or{display:flex;align-items:center;gap:12px;margin:16px 0 -4px;font-size:13px;color:var(--text-2)}
+.google{margin-top:0;gap:10px}
+.or{display:flex;align-items:center;gap:12px;margin:16px 0 12px;font-size:13px;color:var(--text-2)}
 .or::before,.or::after{content:'';flex:1;height:1px;background:var(--border)}
 
 /* segmented control */
@@ -453,6 +453,8 @@ button.notice{transition:transform var(--t1)}button.notice:active{transform:scal
 .sheet .demo-line{display:flex;gap:8px;align-items:flex-start;margin-top:12px;font-size:13px;line-height:1.4;color:var(--text-2)}
 .sheet .demo-line .icon{color:var(--warning);margin-top:1px}
 .login-links{display:flex;flex-direction:column;align-items:center;margin-top:8px}
+.staff-entry{display:flex;align-items:center;justify-content:center;gap:6px;margin-top:12px;padding-top:10px;border-top:1px solid var(--border);font-size:12px;color:var(--text-2)}
+.staff-entry a{display:inline-flex;align-items:center;min-height:44px;padding:0 6px;color:var(--green-800);font-weight:600}
 .step-in{animation:inFwd var(--t3) var(--ease) both}
 .step-back{animation:inBack var(--t3) var(--ease) both}
 .login.out{animation:fadeOut .3s var(--ease) forwards}
@@ -805,11 +807,22 @@ button.notice{transition:transform var(--t1)}button.notice:active{transform:scal
    frame, and the header and tab bar are always over scrolling content, which costs budget phones smooth scrolling. */
 .android .nav::before,.android .tabbar,.android .push,.android .actionbar,.android .toast,.android .offline{-webkit-backdrop-filter:none;backdrop-filter:none}
 .android .nav::before,.android .actionbar{background:var(--bg)}.android .tabbar,.android .push{background:#fff}
+/* Android uses a full-width bottom navigation bar; iOS keeps the floating translucent bar above. */
+.android .tabbar{left:0;right:0;bottom:0;padding:6px 6px max(6px,env(safe-area-inset-bottom,0px));border-radius:0;box-shadow:0 -1px 0 var(--border);animation:none}
+.android .tabs{gap:4px}
+.android .tab{min-height:56px;border-radius:16px;transition:none}
+.android .tab-ind{display:none}
+.android .tab.on{background:var(--green-50)}
 /* The Android app: the light sweeps over the header, the rate cards, the hero cards and the product pictures play
    twice and then rest off the card. Looping forever, they kept the GPU drawing 60 frames a second on a screen where
    nothing was happening (up to 14 at once on Rates, one per product on Buy), which costs mid-range phones smooth
    scrolling, battery and heat. The live-rates dot keeps pulsing: it means something. */
 .android .shine::after,.android .home-head::after,.android .brand-card::after,.android .rc.gold::before,.android .rc.silver::before,.android .rc-sheen{animation-iteration-count:2;animation-fill-mode:both}
+/* Keep Android's motion purposeful: remove idle decoration and skeleton shimmer, but retain active loading spinners. */
+.android .amb{display:none}
+.android .logo-stage .halo::before,.android .logo-stage .floaty,.android .logo-stage .sheen i,.android .logo-stage .ring,
+.android .logo-stage .orbit,.android .logo-stage .dots-ring,.android .p-hero .bar,.android .p-hero .shadow,
+.android .ldot::after,.android .sk::after{animation:none}
 /* Press feedback for the controls that had none: it shows the moment a finger lands, like a native control */
 .linkbtn{transition:opacity var(--t1) var(--ease)}.linkbtn:not([disabled]):active{opacity:.55}
 .seg button:not(.on):active{color:var(--text)}

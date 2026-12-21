@@ -12,6 +12,8 @@ import { Coin, Logo, Odo, SHARIAH_APPROVED, Shariah, dotClass } from '../ui/bran
 import { LEGAL } from '../ui/components.js';
 import { Icon } from '../ui/icons.js';
 
+const ADMIN_URL = Live.API_ROOT.replace(/\/api\/v1$/, '') + '/admin/';
+
 /* ============================================================
    Splash
    ============================================================ */
@@ -102,6 +104,13 @@ function Login({ S, note, intent, hasPin, reauth, onDone, onBrowse, onPin, onRet
   const g = rateOf(S.rates, 'gold'), s = rateOf(S.rates, 'silver');
   const connecting = S.rates.mode === 'connecting';
   const form = fn => e => { e.preventDefault(); fn(); };
+  const staffLogin = e => {
+    if (!Live.NATIVE) return;
+    e.preventDefault();
+    const native = window.PGBXNative;
+    if (native && native.openUrl) native.openUrl(ADMIN_URL).catch(() => setErr('Could not open staff sign-in. Please try again.'));
+    else location.assign(ADMIN_URL);
+  };
   // Plain functions (not components) so the inputs keep their focus across the app's 1 s re-renders
   const mainBtn = (label, doing) => html`<button type="submit" class="btn btn-primary" style="margin-top:16px" disabled=${!ready || !!busy}>
     ${busy === 'form' ? html`<span class="spin"></span> ${doing}` : !cfg.checked ? html`<span class="spin"></span> Connecting` : label}</button>`;
@@ -131,9 +140,6 @@ function Login({ S, note, intent, hasPin, reauth, onDone, onBrowse, onPin, onRet
       <div class=${dir === 'in' ? 'step-in' : 'step-back'} key=${step}>
       ${step === 'login' || signup ? html`
         <h2>${signup ? 'Create your account' : 'Log in'}</h2>
-        ${cfg.google && html`<button class="btn btn-secondary google" disabled=${!ready || !!busy} onClick=${() => run('google', 'googleLogin', TERMS_VERSION).then(d => { if (d && d.verify) setErr('Google hasn’t confirmed this email address. Use your email and a password instead.'); })}>
-            ${busy === 'google' ? html`<span class="spin dark"></span>` : html`<${GoogleG}/>`} Continue with Google</button>
-          <div class="or"><span>or</span></div>`}
         <form novalidate onSubmit=${form(submit)}>
           ${emailField()}
           <label class="field"><span class="lbl">Password</span>
@@ -144,12 +150,16 @@ function Login({ S, note, intent, hasPin, reauth, onDone, onBrowse, onPin, onRet
           ${errLine()}
           ${mainBtn(signup ? 'Create account' : 'Log in', signup ? 'Creating account' : 'Logging in')}
         </form>
+        ${cfg.google && html`<div class="or"><span>or</span></div>
+          <button class="btn btn-secondary google" disabled=${!ready || !!busy} onClick=${() => run('google', 'googleLogin', TERMS_VERSION).then(d => { if (d && d.verify) setErr('Google hasn’t confirmed this email address. Use your email and a password instead.'); })}>
+            ${busy === 'google' ? html`<span class="spin dark"></span>` : html`<${GoogleG}/>`} Continue with Google</button>`}
         ${demoLine(signup ? 'no email is sent.' : 'any email and password will work.')}
         <div class="between" style="margin-top:8px">
           <button class="linkbtn sm" disabled=${!!busy} onClick=${() => go(signup ? 'login' : 'signup', signup ? 'back' : 'in')}>${signup ? 'I already have an account' : 'Create an account'}</button>
           ${!signup && html`<button class="linkbtn sm" disabled=${!!busy} onClick=${() => go('reset')}>Forgot password?</button>`}
         </div>
-        <p class="tiny muted consent">By continuing you agree to PGBX’s <a href=${LEGAL + '/legal/terms'} target="_blank" rel="noopener">Terms of use</a> and <a href=${LEGAL + '/legal/privacy'} target="_blank" rel="noopener">Privacy policy</a>.</p>`
+        <p class="tiny muted consent">By continuing you agree to PGBX’s <a href=${LEGAL + '/legal/terms'} target="_blank" rel="noopener">Terms of use</a> and <a href=${LEGAL + '/legal/privacy'} target="_blank" rel="noopener">Privacy policy</a>.</p>
+        <div class="staff-entry"><span>Work at PGBX?</span><a href=${ADMIN_URL} onClick=${staffLogin}>Staff sign in</a></div>`
       : step === 'verify' ? html`
         <h2>Confirm your email</h2>
         <p class="sub">${sentAt ? 'Open the link we sent to' : 'Open the link in the email we send to'} <b>${addr}</b>, then come back here. You can log in only after that. If you can’t see the email, check your spam folder.</p>
