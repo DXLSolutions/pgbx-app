@@ -55,6 +55,9 @@ export async function connectPostgres(url) {
     const rows = await sql.unsafe(text, params);
     // An answer cut off with the connection must never look like "nothing found" (it would log the customer out)
     if (!rows.command) throw Object.assign(new Error('Database connection lost'), { code: 'CONNECTION_CLOSED' });
-    return rows;
+    // The first answer after a cut can start with empty places: the driver (postgres 3.4.9) forgets to reset its row
+    // counter. The rows themselves are complete, so only the empty places are dropped; otherwise one() would say
+    // "nothing found" and log the customer out.
+    return rows.length > rows.count ? rows.filter(() => true) : rows;
   }, () => sql.end());
 }
