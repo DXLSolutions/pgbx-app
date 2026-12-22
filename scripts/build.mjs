@@ -71,7 +71,7 @@ fs.mkdirSync(path.join(dist, 'vendor'), { recursive: true });
 fs.writeFileSync(path.join(dist, 'index.html'), production(index, { assetBase: '' }));
 fs.writeFileSync(path.join(dist, 'app.js'), prodJs);
 fs.writeFileSync(path.join(dist, 'firebase-login.js'), fbJs);
-for (const f of ['favicon.svg', 'vendor/LICENSES.txt']) fs.copyFileSync(path.join(ROOT, f), path.join(dist, f));
+for (const f of ['favicon.svg', 'vendor/LICENSES.txt', 'vendor/inter-latin-var-5.3.2.woff2']) fs.copyFileSync(path.join(ROOT, f), path.join(dist, f));
 // PGBX_PUSH lists the platforms whose push setup is complete (e.g. "android,ios"); empty means push stays off.
 const push = String(process.env.PGBX_PUSH || '').split(',').map(x => x.trim()).filter(x => ['android', 'ios'].includes(x)).join(',');
 fs.writeFileSync(path.join(dist, 'bridge.js'), fs.readFileSync(path.join(ROOT, 'mobile', 'bridge.js'), 'utf8').replace('__PGBX_PUSH__', push));

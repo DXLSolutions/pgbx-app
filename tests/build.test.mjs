@@ -36,3 +36,7 @@ test('the demo is at /demo and the address itself opens the real app', () => {
 test('dropdown options are drawn by Options, so the every-second redraw cannot close an open list', () => {
   assert.equal(read('app.js').match(/<option\b/g).filter(Boolean).length, read('app.js').split('\n').filter(l => l.startsWith('const Options = ') || /^\/\/.*<option>/.test(l)).length);
 });
+
+test('a tap on "Log in" does not hand the click event to A.login as its message (it crashed the login screen for guests)', () => {
+  assert.doesNotMatch(read('app.js'), /onClick=\$\{A\.login\}/);
+});

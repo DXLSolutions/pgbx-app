@@ -33,7 +33,7 @@ async function phone(browser, port) {
   const errors = [];
   page.on('pageerror', e => errors.push('pageerror: ' + e.message));
   page.on('console', m => { if (m.type() === 'error' && !/Failed to load resource/.test(m.text())) errors.push('console: ' + m.text()); });
-  await page.route(/^https:\/\/pgbx-app\.vercel\.app\//, async route => {
+  await page.route(/^https:\/\/pgbx-exchange\.vercel\.app\//, async route => {
     const u = new URL(route.request().url());
     const r = await route.fetch({ url: `http://127.0.0.1:${port}${u.pathname}${u.search}` });
     await route.fulfill({ response: r });

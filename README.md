@@ -114,11 +114,8 @@ such as Sign in with Apple (App Store guideline 4.8).
 
 - `index.html` (markup and styles) + `app.js` (the app), no build step
 - Preact + htm self-hosted in `vendor/` (licences in `vendor/LICENSES.txt`); no third-party script or font at runtime
-- Fonts: Apple's system families, used through CSS system-font keywords (Apple licenses them for Apple platforms only, so
-  they are not embedded): **SF Pro** for text and controls (`--sans`), **SF Compact** for tight layouts such as tab labels,
-  small caps labels, chips and pills (`--compact`), **SF Mono** for receipt numbers, codes (`--mono`) and
-  **New York** for headings and prices (`--serif`). iPhone, iPad and Mac show the real fonts; Android and Windows fall back to
-  Roboto / Segoe UI, Georgia and Consolas. SF Compact appears only where it is installed; elsewhere SF Pro is used.
+- Font: **Inter** (variable, Latin subset, 48 KB, SIL Open Font License), self-hosted in `vendor/` and copied into the native
+  build. Text outside Latin, such as an Urdu name, uses the phone's own font
 - One inline SVG icon family (24 px grid, 1.8 px stroke), drawn ingots and the PGBX coin mark
 
 ## Design system
@@ -128,11 +125,11 @@ All styles live in `index.html` as tokens and one set of components, so every sc
 | Token | Values |
 |---|---|
 | Colour | Brand green `#0B4A2C` (primary actions, headings), gold `#C8962B` (metal, accents, focus on dark); warm neutrals (`--bg`, `--surface`, `--fill`, three text levels, two border levels); success, warning, danger and info used only for status |
-| Type | New York for screen titles and headline figures; SF Pro 15/1.45 for body, 13 for secondary text, 12 for captions; SF Compact for tags and tab labels; SF Mono for receipt numbers and codes. Weights 400–700 only; tabular numerals throughout |
+| Type | One family (`--sans`). Titles 26, headline figures 34/28/20, section titles 16, body 15, secondary 13, captions 12, tab labels 11. Weights 400–700; equal-width digits wherever a figure updates or lines up. Layouts wrap at larger system font sizes |
 | Spacing | 4, 8, 12, 16, 20, 24, 32, 40, 48 (16 px side gutter) |
-| Radius | 6 tags, 8 thumbnails, 12 buttons and inputs, 16 cards and lists, 24 sheets; nested controls use outer radius minus padding |
-| Elevation | `--e1` resting cards, `--e2` floating (tab bar, rate cards), `--e3` overlays (dialogs, toasts) |
-| Motion | 120 ms press, 200 ms state, 300 ms screen. Entrances: screen content rises in and list rows cascade, once per screen. Ambient (slow, low intensity): the logo breathes with a glow and a passing light, soft drifting lights on login, light sweeps over bars, the green header and the wallet card, the live dot pulses, the product bar floats. Feedback: prices tint green or red when they move, sliding tab indicator with a small spring, charts draw in, one ring on success. All off under reduced motion |
+| Radius | 6 tags, 8 thumbnails, 12 buttons and inputs, 14 cards and lists, 20 sheets |
+| Elevation | `--e1` hairline for resting cards, `--e2` floating, `--e3` overlays (dialogs, toasts) |
+| Motion | 120 ms press, 180 ms state, 220 ms screen. No decorative loops, gradients or blur. Prices slide to a new digit and tint green or red when they move. Off under reduced motion |
 
 Components: large title (root tabs), navigation bar (pushed screens), grouped list rows, cards, brand card (wallet value), buttons (primary, secondary, tertiary, danger, accent on dark; with pressed, focus, disabled and loading states), fields with inline errors, segmented control, stepper, radio, switch, tags, notices, empty states, skeletons, sticky action bar, confirmation sheet, toast, push banner and a "Demo" panel that keeps prototype-only controls visibly separate from the product.
 
@@ -142,7 +139,7 @@ Rules the screens follow:
 - Checkout and verification hide the tab bar and use a sticky action bar. Consequential actions (log out, cancel collection, reset demo) ask for confirmation.
 - Actions the customer just took are confirmed on screen or by a toast and recorded in the inbox quietly; push banners are for things that happen in the background (dealer updates, price alerts, operations).
 - Offline state, delayed rates, failed history and service outages each have a plain-language message and a way forward.
-- Every control has an accessible name and a 40 px or larger target; focus is visible; `prefers-reduced-motion` and `prefers-reduced-transparency` are respected.
+- Every control has an accessible name and a 40 px or larger target; focus is visible; `prefers-reduced-motion` is respected.
 
 ## How the app behaves (UX rules)
 
