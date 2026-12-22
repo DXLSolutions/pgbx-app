@@ -356,12 +356,11 @@ const Icon = ({ n, c = '', s }) => html`<svg class=${'icon ' + c} viewBox="0 0 2
 /* ============================================================
    Motion helpers
    ============================================================ */
-// Rolling-digit price: each digit column slides (transform only). Rolls up from 0 on first view.
+// Price digits: when a price changes, each digit column slides to its new digit (transform only, about a quarter second).
+// The first view shows the price at once, and tabular figures keep every width the same, so nothing around it moves.
 // The rolling strip is one text block of ten lines (0-9), not ten elements: same look, ~90% fewer elements per price
 const DIGIT_STRIP = '0\n1\n2\n3\n4\n5\n6\n7\n8\n9';
 function Odo({ value, prefix = 'Rs ', decimals = 0, flash, dir }) {
-  const [ready, setReady] = useState(false);
-  useEffect(() => { let r2; const r = requestAnimationFrame(() => { r2 = requestAnimationFrame(() => setReady(true)); }); return () => { cancelAnimationFrame(r); cancelAnimationFrame(r2); }; }, []);
   if (!Number.isFinite(Number(value))) return html`<span class="odo">${prefix}—</span>`;
   const s = fmtDec(Number(value), decimals);
   const chars = s.split('');
@@ -371,7 +370,7 @@ function Odo({ value, prefix = 'Rs ', decimals = 0, flash, dir }) {
     <span aria-hidden="true" style=${{ marginRight: /\s$/.test(prefix) ? '.24em' : 0 }}>${prefix.trim()}</span>
     ${chars.map((c, i) => { const k = chars.length - i;
       return /\d/.test(c)
-        ? html`<span class="odo-col" key=${'d' + k} aria-hidden="true"><span class="odo-strip" style=${{ transform: `translateY(${ready ? -Number(c) * 10 : 0}%)`, transitionDelay: (i * 35) + 'ms' }}>${DIGIT_STRIP}</span></span>`
+        ? html`<span class="odo-col" key=${'d' + k} aria-hidden="true"><span class="odo-strip" style=${{ transform: `translateY(${-Number(c) * 10}%)` }}>${DIGIT_STRIP}</span></span>`
         : html`<span key=${'s' + k} aria-hidden="true">${c}</span>`; })}
   </span>`;
 }
@@ -379,7 +378,7 @@ function Odo({ value, prefix = 'Rs ', decimals = 0, flash, dir }) {
 /* ============================================================
    Brand visuals
    ============================================================ */
-// The PGBX mark. `animate` draws it in once (splash and login only); everywhere else it is static.
+// The PGBX mark. `animate` fades it in once (splash and login only); everywhere else it is static.
 function Coin({ size = 200, animate = false, label = 'PGBX logo' }) {
   const star = (cx, cy, R, r) => { let pts = []; for (let i = 0; i < 10; i++) { const a = -Math.PI / 2 + i * Math.PI / 5, rr = i % 2 ? r : R; pts.push((cx + rr * Math.cos(a)).toFixed(2) + ',' + (cy + rr * Math.sin(a)).toFixed(2)); } return pts.join(' '); };
   return html`<svg class=${'coin' + (animate ? ' anim' : '')} viewBox="0 0 200 200" width=${size} height=${size} role="img" aria-label=${label}>
@@ -395,20 +394,10 @@ function Coin({ size = 200, animate = false, label = 'PGBX logo' }) {
   </svg>`;
 }
 
-// Logo stage for splash, login and lock: the mark draws in, then breathes with a soft glow and a passing light.
-// `orbit` adds the original touches from the first version: two slowly rotating rings, a gold ball orbiting the coin
-// and the coin's dotted rim turning (splash and sign-in).
 // Brand badge. The claim depends on PGBX's written Shariah approval (CMP-3), still to be confirmed, so it stays hidden
 // (badge and statement line) until that approval exists. Set to true only once PGBX holds the written approval.
 const SHARIAH_APPROVED = false;
 const Shariah = ({ small }) => SHARIAH_APPROVED && html`<span class=${'shariah' + (small ? ' sm' : '')}><${Icon} n="shield" c="xs"/><span class="sh-t">Shariah compliant</span></span>`;
-
-const Logo = ({ size, animate = true, orbit = false }) => html`<div class=${'logo-stage' + (orbit ? ' orbiting' : '')} style=${{ width: size + 'px', height: size + 'px' }}>
-  ${orbit && html`<span class="ring r2" aria-hidden="true"></span><span class="ring r1" aria-hidden="true"></span>`}
-  <span class="halo" aria-hidden="true"></span>
-  <div class="floaty"><${Coin} size=${size} animate=${animate} /><span class="sheen" aria-hidden="true"><i></i></span>
-    ${orbit && html`<span class="orbit" aria-hidden="true"><i></i></span>`}</div>
-</div>`;
 
 function Ingot({ metal = 'gold', w = 72, label }) {
   const k = metal === 'gold' ? 'G' : 'S';
@@ -433,9 +422,8 @@ function Spark({ data, color, w = 112, h = 40 }) {
   const line = pts.map(p => p.map(n => n.toFixed(1)).join(',')).join(' ');
   const last = pts[pts.length - 1];
   return html`<svg class="spark" width=${w} height=${h} viewBox=${`0 0 ${w} ${h}`} aria-hidden="true">
-    <polygon class="sa" points=${`0,${h} ${line} ${w},${h}`} fill=${color} fill-opacity=".14"/>
-    <polyline class="sl" pathLength="1" points=${line} fill="none" stroke=${color} stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"/>
-    <circle cx=${last[0]} cy=${last[1]} r="3" fill=${color}/>
+    <polyline points=${line} fill="none" stroke=${color} stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>
+    <circle cx=${last[0] - 2} cy=${last[1]} r="2" fill=${color}/>
   </svg>`;
 }
 
@@ -449,14 +437,14 @@ const dotClass = (rates, stale) => 'ldot' + (stale ? ' stale' : rates.mode !== '
 /* ============================================================
    Splash
    ============================================================ */
-// First launch: the mark draws in once (about 2 s). Returning customers get a short splash before the PIN.
+// First launch: the brand and the rates connection, about 2 s. Returning customers get a short splash before the PIN.
 function Splash({ onDone, rates, quick }) {
   const [out, setOut] = useState(false);
   const finish = () => { if (out) return; setOut(true); setTimeout(onDone, quick ? 250 : 350); };
   // A returning customer is on the PIN pad in about half a second (the brand shows, then gets out of the way)
   useEffect(() => { const t = setTimeout(finish, quick ? 350 : 2100); return () => clearTimeout(t); }, []);
   return html`<div class=${'splash on-dark' + (quick ? ' quick' : '') + (out ? ' out' : '')} onClick=${finish}>
-    <${Logo} size=${quick ? 112 : 140} animate=${!quick} orbit=${true} />
+    <${Coin} size=${quick ? 96 : 112} animate=${!quick} />
     <h1>Pakistan Gold Bullion Exchange</h1>
     ${!quick && html`<p class="tagline">Gold and silver, held for you</p>`}
     ${SHARIAH_APPROVED && html`<div class="brand-badge"><${Shariah}/></div>`}
@@ -546,10 +534,8 @@ function Login({ S, note, intent, hasPin, reauth, onDone, onBrowse, onPin, onRet
   const errLine = () => err && html`<div class="hint err" role="alert">${err}</div>`;
   const demoLine = text => (!LIVE || cfg.test) && html`<p class="demo-line"><${Icon} n="info" c="sm"/><span>${LIVE ? 'Test mode' : 'Demo mode'}: ${text}</span></p>`;
   return html`<div class=${'login' + (out ? ' out' : '')}>
-    <span class="amb-wrap" aria-hidden="true"><span class="amb a"></span><span class="amb b"></span></span>
     <div class="login-top on-dark">
-      <${Logo} size=${72} orbit=${true} />
-      <h1>Pakistan Gold Bullion Exchange</h1>
+      <div class="brand-lock"><${Coin} size=${60} animate=${true} /><h1>Pakistan Gold Bullion Exchange</h1></div>
       ${SHARIAH_APPROVED && html`<div class="brand-badge"><${Shariah}/></div>`}
       <div class="ticker" aria-label="Current buy rates">
         ${[['gold', g], ['silver', s]].map(([m, r]) => html`<div class="tick">
@@ -559,9 +545,9 @@ function Login({ S, note, intent, hasPin, reauth, onDone, onBrowse, onPin, onRet
       </div>
     </div>
     <div class="sheet">
-      ${note && html`<div class="notice warning" style="margin:0 0 16px;width:100%" role="alert"><${Icon} n="shield" c="sm"/><span>${note}</span></div>`}
-      ${!note && intent && html`<div class="notice" style="margin:0 0 16px;width:100%" role="status"><${Icon} n="info" c="sm"/><span>${intent}</span></div>`}
-      ${down && html`<div class="notice danger" style="margin:0 0 16px;width:100%" role="alert"><${Icon} n="alert" c="sm"/><span class="grow">${cfg.notReady ? 'Login isn’t available yet: PGBX is finishing setting up. Please try again later.' : 'Can’t reach the login service. Check your connection and try again.'}</span><button class="linkbtn sm act" onClick=${onRetry}>Retry</button></div>`}
+      ${note && html`<div class="notice warning" role="alert"><${Icon} n="shield" c="sm"/><span>${note}</span></div>`}
+      ${!note && intent && html`<div class="notice" role="status"><${Icon} n="info" c="sm"/><span>${intent}</span></div>`}
+      ${down && html`<div class="notice danger" role="alert"><${Icon} n="alert" c="sm"/><span class="grow">${cfg.notReady ? 'Login isn’t available yet: PGBX is finishing setting up. Please try again later.' : 'Can’t reach the login service. Check your connection and try again.'}</span><button class="linkbtn sm act" onClick=${onRetry}>Retry</button></div>`}
       <div class=${dir === 'in' ? 'step-in' : 'step-back'} key=${step}>
       ${step === 'login' || signup ? html`
         <h2>${signup ? 'Create your account' : 'Log in'}</h2>
@@ -605,7 +591,7 @@ function Login({ S, note, intent, hasPin, reauth, onDone, onBrowse, onPin, onRet
       </div>
       <div class="login-links">
         <button class="linkbtn" onClick=${onBrowse}>Browse rates as a guest</button>
-        ${hasPin && html`<button class="linkbtn sm" style="color:var(--text-2);font-weight:500" onClick=${onPin}>Already set up on this phone? Unlock with PIN</button>`}
+        ${hasPin && html`<button class="linkbtn sm quiet" onClick=${onPin}>Already set up on this phone? Unlock with PIN</button>`}
       </div>
     </div>
   </div>`;
@@ -645,8 +631,8 @@ function PinPad({ onComplete, ok, err = 0, showFace, onFace, disabled, faceLabel
     </div>
     <div class=${'keypad' + (disabled ? ' off' : '')} aria-busy=${wait}>
       ${keys.map(k => {
-        if (k === 'face') return showFace ? html`<button class="key plain" onClick=${onFace} disabled=${off} aria-label=${'Unlock with ' + faceLabel}><span><${Icon} n="face"/><span class="kl">${faceLabel}</span></span></button>` : html`<span></span>`;
-        if (k === 'del') return html`<button class="key plain" onClick=${del} aria-label="Delete digit"><${Icon} n="del"/></button>`;
+        if (k === 'face') return showFace ? html`<button class="key" onClick=${onFace} disabled=${off} aria-label=${'Unlock with ' + faceLabel}><span><${Icon} n="face"/><span class="kl">${faceLabel}</span></span></button>` : html`<span></span>`;
+        if (k === 'del') return html`<button class="key" onClick=${del} aria-label="Delete digit"><${Icon} n="del"/></button>`;
         return html`<button class="key" onClick=${() => press(k)}>${k}</button>`;
       })}
     </div>`;
@@ -676,7 +662,7 @@ function LockScreen({ pin, fails, lockUntil, now, biometric, note, onUnlock, onF
   const msg = locked ? `Too many wrong PINs. Try again in ${Math.min(30, Math.ceil((lockUntil - now) / 1000))} seconds.`
     : fails ? `Wrong PIN. ${left} attempt${left === 1 ? '' : 's'} left before you need to log in again.` : note;
   return html`<div class="lock">
-    <${Logo} size=${72} animate=${false} />
+    <${Coin} size=${64} />
     <h2>${ok ? 'Unlocked' : 'Enter your PIN'}</h2>
     <div class=${'note' + (fails || locked ? ' warn' : '')} role="status">${msg || ''}</div>
     ${!LIVE && pin === PIN_DEFAULT && html`<div class="hint-demo">Demo PIN ${PIN_DEFAULT}</div>`}
@@ -762,8 +748,7 @@ const Switch = ({ on }) => html`<span class=${'switch' + (on ? ' on' : '')} aria
 // Preact rewrites the value of every <option> it redraws, which closes the list while the customer has it open.
 const Options = ({ items }) => useMemo(() => items.map(([v, l]) => html`<option value=${v}>${l}</option>`), [JSON.stringify(items)]);
 const Radio = ({ on }) => html`<span class=${'radio' + (on ? ' on' : '')} aria-hidden="true"></span>`;
-// `shine` (seconds) staggers a light sweep across the bar, used on the Buy list and Popular products
-const Thumb = ({ p, w = 44, shine }) => html`<span class=${'thumb' + (p.metal === 'silver' ? ' silver' : '') + (shine != null ? ' shine' : '')} style=${shine != null ? { '--shine-delay': shine + 's' } : null}><${Ingot} metal=${p.metal} w=${w} label=${p.short} /></span>`;
+const Thumb = ({ p, w = 40 }) => html`<span class=${'thumb' + (p.metal === 'silver' ? ' silver' : '')}><${Ingot} metal=${p.metal} w=${w} label=${p.short} /></span>`;
 const CartButton = ({ S, A }) => {
   const n = S.cart.reduce((a, l) => a + l.units, 0);
   return html`<button class="iconbtn" onClick=${A.openCart} aria-label=${n ? `Cart, ${n} unit${n > 1 ? 's' : ''}` : 'Cart, empty'}><${Icon} n="cart"/>${n > 0 && html`<span class="badge" key=${'n' + n}>${n}</span>`}</button>`;
@@ -803,31 +788,29 @@ function RateCard({ rates, metal, onOpen }) {
     if (r.buyTola !== pv.v) setDir(pv.mode === rates.mode ? (r.buyTola > pv.v ? 'up' : 'down') : null);
     prev.current = { v: r.buyTola, mode: rates.mode };
   }, [r.buyTola, rates.mode]);
-  const sk = (w, h) => html`<span class="sk" style=${{ width: w + 'px', height: h + 'px', marginTop: '4px' }}></span>`;
-  return html`<button class=${"rc " + metal} onClick=${onOpen} aria-label=${`${metalName(metal)}: buy ${fmt(r.buyTola)} per tola. Open history and price alerts`}>
-    <span class="rc-sheen" aria-hidden="true"></span>
+  const sk = (w, h) => html`<span class="sk" style=${{ width: w + 'px', height: h + 'px', margin: '4px 0' }}></span>`;
+  const perGram = (l, v) => html`<div class="pg"><div class="rc-lbl">${l}</div><b>${loading ? sk(72, 12) : fmt(v)}</b></div>`;
+  // Two columns: Buy and Sell per tola, each with its per-gram price right under it
+  return html`<button class="rc" onClick=${onOpen} aria-label=${`${metalName(metal)}: buy ${fmt(r.buyTola)} per tola. Open history and price alerts`}>
     <div class="rc-head">
-      <span class="shine" style=${{ '--shine-delay': metal === 'gold' ? '1.2s' : '3.6s' }}><${Ingot} metal=${metal} w=${36} /></span>
-      <div><div class="rc-name">${metalName(metal)} 24K</div><div class="rc-sub">999.0 · per tola (11.664 g)</div></div>
-      <div class="end">
-        ${showChg && html`<span class=${'tag ' + (r.chg >= 0 ? 'success' : 'danger')} title="Change since you opened the app">${pct(r.chg)}</span>`}
-        <${Icon} n="chev" c="sm chev"/>
+      <span class=${'thumb' + (metal === 'silver' ? ' silver' : '')}><${Ingot} metal=${metal} w=${40} /></span>
+      <div class="rc-id"><div class="rc-name">${metalName(metal)} 24K</div><div class="rc-sub">999.0 · per tola (11.664 g)</div></div>
+      <div class="rc-trend">
+        ${!loading && hist.length >= 6 && html`<${Spark} data=${hist} color=${col} w=${56} h=${20} />`}
+        ${showChg && html`<span class=${r.chg >= 0 ? 'up' : 'down'} title="Change since you opened the app">${pct(r.chg)}</span>`}
       </div>
-    </div>
-    <div class="rc-main">
-      <div><div class="rc-lbl">Buy</div><div class="rc-price">${loading ? sk(160, 30) : html`<${Odo} value=${r.buyTola} flash=${rates.tick} dir=${dir} />`}</div></div>
-      ${!loading && hist.length >= 6 && html`<${Spark} data=${hist} color=${col} w=${96} h=${36} />`}
+      <${Icon} n="chev" c="sm chev"/>
     </div>
     <div class="rc-grid">
-      ${[['Sell', r.sellTola], ['Buy per gram', r.buyGram], ['Sell per gram', r.sellGram]].map(([l, v]) => html`<div><div class="rc-lbl">${l}</div>
-        <b>${loading ? sk(72, 16) : fmt(v)}</b></div>`)}
+      <div class="rc-col buy"><div class="rc-lbl">Buy</div><div class="rc-price">${loading ? sk(148, 28) : html`<${Odo} value=${r.buyTola} flash=${rates.tick} dir=${dir} />`}</div>${perGram('Buy per gram', r.buyGram)}</div>
+      <div class="rc-col"><div class="rc-lbl">Sell</div><div class="rc-sell">${loading ? sk(88, 18) : fmt(r.sellTola)}</div>${perGram('Sell per gram', r.sellGram)}</div>
     </div>
   </button>`;
 }
 
 function WorldMarkets({ rates }) {
   if (rates.mode === 'connecting') return html`<div class="group">${[0, 1, 2].map(() => html`<div class="row"><span class="sk" style="width:120px;height:16px"></span><span class="sk" style="width:64px;height:16px;margin-left:auto"></span></div>`)}</div>`;
-  if (rates.mode !== 'live' || !rates.world.length) return html`<div class="group"><div class="row"><span class="ri"><${Icon} n="globe" c="sm"/></span><div class="rt"><span style="margin:0">World prices appear when the live feed is connected.</span></div></div></div>`;
+  if (rates.mode !== 'live' || !rates.world.length) return html`<div class="group"><div class="row"><span class="ri"><${Icon} n="globe"/></span><div class="rt"><span style="margin:0">World prices appear when the live feed is connected.</span></div></div></div>`;
   return html`<div class="group">${rates.world.map(w => { const ch = (w.usd / w.open - 1) * 100;
     return html`<div class="row" style="min-height:52px">
       <div class="rt"><b>${w.name}</b><span>${w.symbol} · per ${w.unit}</span></div>
@@ -848,11 +831,12 @@ function RatesHome({ S, A }) {
   const wv = S.walletValue;
   return html`<div class="scroll">
     <header class="home-head on-dark">
-      <div class="hh-top"><${Coin} size=${32} /><span class="wm">PGBX</span><${Shariah} small=${true}/>
-        ${!guest && html`<span class="end"><button class="iconbtn on-dark" aria-label=${S.unread ? `Notifications, ${S.unread} unread` : 'Notifications'} onClick=${() => A.push({ name: 'inbox' })}><${Icon} n="bell"/>${S.unread > 0 && html`<span class="badge">${S.unread}</span>`}</button></span>`}</div>
-      <p class="hh-greet">${guest ? 'Browsing as a guest' : (S.profile.name.trim() ? `Assalam-o-Alaikum, ${S.profile.name.trim().split(' ')[0]}` : 'Assalam-o-Alaikum')}</p>
-      <h1>Today’s rates</h1>
-      <div class="hh-live" role="status"><span class=${dotClass(rates, stale)}></span>${feedLabel(rates, stale, now)}</div>
+      <div class="hh-top"><${Coin} size=${36} />
+        <div class="hh-id"><div class="hh-name">PGBX<${Shariah} small=${true}/></div>
+          <p class="hh-greet">${guest ? 'Browsing as a guest' : (S.profile.name.trim() ? `Assalam-o-Alaikum, ${S.profile.name.trim().split(' ')[0]}` : 'Assalam-o-Alaikum')}</p></div>
+        ${!guest && html`<button class="iconbtn on-dark" aria-label=${S.unread ? `Notifications, ${S.unread} unread` : 'Notifications'} onClick=${() => A.push({ name: 'inbox' })}><${Icon} n="bell"/>${S.unread > 0 && html`<span class="badge">${S.unread}</span>`}</button>`}</div>
+      <div class="hh-title"><h1>Today’s rates</h1>
+        <div class="hh-live" role="status"><span class=${dotClass(rates, stale)}></span>${feedLabel(rates, stale, now)}</div></div>
     </header>
     <div class="rates">
       <${RateCard} rates=${rates} metal="gold" onOpen=${() => A.openHistory('gold')} />
@@ -862,23 +846,23 @@ function RatesHome({ S, A }) {
     ${!S.tips.rates && html`<div class="notice plain" role="note"><${Icon} n="info" c="sm"/><div class="grow"><b>Reading these prices</b>
       <span style="display:block"><b style="display:inline">Buy</b> is what you pay PGBX per tola today. <b style="display:inline">Sell</b> is what your holdings are worth at today’s price. Prices refresh every 10 seconds; tap a card for its history.</span></div>
       <button class="linkbtn sm act" onClick=${() => A.dismissTip('rates')}>Got it</button></div>`}
-    ${guest && html`<div class="notice plain"><${Icon} n="lock" c="sm"/><div class="grow"><b>Log in to buy and redeem</b>Rates are free to browse.</div><button class="btn btn-primary btn-sm act" onClick=${A.login}>Log in</button></div>`}
+    ${guest && html`<div class="notice plain"><${Icon} n="lock" c="sm"/><div class="grow"><b>Log in to buy and redeem</b>Rates are free to browse.</div><button class="btn btn-primary btn-sm act" onClick=${() => A.login()}>Log in</button></div>`}
     <${KycCta} S=${S} A=${A} />
 
     ${!guest && html`<section class="sec">
       <div class="sec-h"><h3>Your wallet</h3></div>
-      <button class="brand-card on-dark" onClick=${() => A.tab('wallet')}>
-        <div class="between"><span class="bc-label">Value at today’s sell price</span><${Icon} n="chev" c="sm"/></div>
-        <div class="bc-value"><${Odo} value=${wv.total} /></div>
-        <div class="bc-sub">${fmtW(wv.goldG)} gold · ${(wv.silverG / TOLA).toFixed(2)} tola silver</div>
-      </button>
+      <div class="group"><button class="wline" onClick=${() => A.tab('wallet')}>
+        <div class="between"><span class="small muted">Value at today’s sell price</span><${Icon} n="chev" c="sm chev"/></div>
+        <div class="fig"><${Odo} value=${wv.total} /></div>
+        <div class="small muted">${fmtW(wv.goldG)} gold · ${(wv.silverG / TOLA).toFixed(2)} tola silver</div>
+      </button></div>
     </section>`}
 
     <section class="sec">
       <div class="sec-h"><h3>Popular products</h3><button class="linkbtn sm" onClick=${() => A.tab('buy')}>See all</button></div>
       <div class="hscroll">
-        ${featured.map((p, i) => html`<button class="pcard" onClick=${() => A.openProduct(p.id)}>
-          <${Thumb} p=${p} w=${64} shine=${1.6 + i * 0.35} /><b>${pname(p)}</b><div class="p">${fmt(priceOf(p, rates))}</div>
+        ${featured.map(p => html`<button class="pcard" onClick=${() => A.openProduct(p.id)}>
+          <${Thumb} p=${p} w=${68} /><b>${pname(p)}</b><div class="p">${fmt(priceOf(p, rates))}</div>
         </button>`)}
       </div>
     </section>
@@ -965,15 +949,15 @@ function HistoryScreen({ S, A, metal: m0 }) {
     <div class="scroll">
       <div class="pad"><${Seg} label="Metal" items=${[['gold', 'Gold'], ['silver', 'Silver']]} value=${metal} onChange=${setMetal} /></div>
       <div class="card" style="margin-top:12px">
-        <div class="between" style="align-items:flex-start">
+        <div class="hist-top">
           <div><div class="small muted">${metalName(metal)} buy price per tola</div>
-            <div style="font:600 28px/1.2 var(--serif);color:var(--green-900);margin-top:2px"><${Odo} value=${r.buyTola} flash=${S.rates.tick} /></div></div>
+            <div class="fig l" style="margin-top:2px"><${Odo} value=${r.buyTola} flash=${S.rates.tick} /></div></div>
           ${stats && html`<span class=${'tag ' + (stats.chg >= 0 ? 'success' : 'danger')}>${pct(stats.chg)} ${rangeName}</span>`}
         </div>
         <div style="margin-top:16px"><${Seg} label="Period" items=${[['day', 'Day'], ['week', 'Week'], ['month', 'Month']]} value=${range} onChange=${setRange} /></div>
         ${pts ? html`<${Chart} key=${key + ':' + pts.length} points=${pts} color=${metal === 'gold' ? '#B8862A' : '#7F8A92'} range=${range} />`
-          : h.error ? html`<div style="text-align:center;padding:40px 16px 24px"><b style="display:block">History isn’t available right now</b><p class="small muted" style="margin-top:4px">We couldn’t load past prices. Live rates are unaffected.</p>
-              <button class="btn btn-secondary btn-sm" style="margin-top:12px" onClick=${() => A.loadHistory(metal, range, true)}><${Icon} n="refresh" c="sm"/> Try again</button></div>`
+          : h.error ? html`<div class="ch-none"><b>History isn’t available right now</b><p class="small muted" style="margin-top:4px">We couldn’t load past prices. Live rates are unaffected.</p>
+              <button class="btn btn-secondary btn-sm" onClick=${() => A.loadHistory(metal, range, true)}><${Icon} n="refresh" c="sm"/> Try again</button></div>`
           : html`<span class="sk" style="height:180px;margin-top:16px" aria-label="Loading chart"></span>`}
         ${stats && html`<div class="stats4">${[['Open', stats.open], ['High', stats.high], ['Low', stats.low], ['Last', pts[pts.length - 1][1]]].map(([l, v]) => html`<div><span>${l}</span><b>${fmt(v)}</b></div>`)}</div>`}
       </div>
@@ -1014,18 +998,18 @@ function BuyList({ S, A }) {
   return html`<div class="scroll">
     <${TabHead} title="Buy" sub="Whole bars only, 999.0 purity" right=${!S.guest && html`<${CartButton} S=${S} A=${A} />`} />
     <div class="pad" style="margin-top:16px"><${Seg} label="Metal" items=${[['gold', 'Gold'], ['silver', 'Silver']]} value=${metal} onChange=${v => A.set({ buyMetal: v })} /></div>
-    <div class="pad small muted" style="margin-top:12px;display:flex;align-items:center;gap:8px"><span class=${dotClass(S.rates, S.stale)}></span>${metalName(metal)} ${fmt(r.buyTola)} per tola · ${fmt(r.buyGram)} per gram</div>
+    <div class="rate-line"><span class="now"><span class=${dotClass(S.rates, S.stale)}></span><span>${metalName(metal)} <b>${fmt(r.buyTola)}</b> per tola</span></span><span><b>${fmt(r.buyGram)}</b> per gram</span></div>
     ${S.stale && html`<${StaleBanner} S=${S}/>`}
     <${KycCta} S=${S} A=${A} />
     <${RateNotice} S=${S} A=${A} />
-    ${metal === 'gold' && (q => html`<button class="card micro-cta" onClick=${() => A.openMicro()}>
-      <span class="ri gold"><${Icon} n="gem" c="sm"/></span>
-      <div class="rt"><b>Buy gold one dollar at a time</b><span>${q.unitPkr ? `$1 = ${fmt(q.unitPkr)} · ${fmtG(q.gramsPerUnit)} of gold today` : 'Start with $1. Sell any amount, any time.'}</span></div>
-      <${Icon} n="chev" c="sm chev"/></button>`)(microQuote(S))}
-    <div class="group inset-thumb" style="margin-top:16px" key=${metal}>
-      ${list.map((p, i) => html`<button class="row" onClick=${() => A.openProduct(p.id)}>
-        <${Thumb} p=${p} shine=${0.9 + i * 0.22} />
-        <div class="rt"><b>${p.label}</b><span>${metalName(p.metal)} · ${p.metal === 'silver' ? fmtW(p.grams) : '999.0'}</span></div>
+    <div class="group inset-thumb products" key=${metal}>
+      ${metal === 'gold' && (q => html`<button class="row" onClick=${() => A.openMicro()}>
+        <span class="thumb txt" aria-hidden="true">$1</span>
+        <div class="rt"><b>Buy gold one dollar at a time</b><span>${q.unitPkr ? `$1 = ${fmt(q.unitPkr)} · ${fmtG(q.gramsPerUnit)} of gold today` : 'Start with $1. Sell any amount, any time.'}</span></div>
+        <${Icon} n="chev" c="sm chev"/></button>`)(microQuote(S))}
+      ${list.map(p => html`<button class="row" onClick=${() => A.openProduct(p.id)}>
+        <${Thumb} p=${p} />
+        <div class="rt"><b>${p.label}</b><span>${metalName(p.metal)} · 999.0${p.metal === 'silver' ? ' · ' + fmtW(p.grams) : ''}</span></div>
         <div class="rv"><b>${fmt(priceOf(p, S.rates))}</b><${Icon} n="chev" c="sm chev"/></div>
       </button>`)}
     </div>
@@ -1082,13 +1066,13 @@ function MicroScreen({ S, A }) {
       <section class="sec"><div class="sec-h"><h3>Buy</h3>${q.usdPkr && html`<span class="aside">$1 = ${fmt(q.unitPkr)} · USD/PKR ${Number(q.usdPkr).toFixed(2)}</span>`}</div>
         <div class="card">
           <div class="small muted">Each dollar is a separate transaction with its own ID. ${q.gramsPerUnit ? `$1 buys ${fmtG(q.gramsPerUnit)} of 24K gold now; about ${q.unitsPerTola.toLocaleString('en-US')} make a tola.` : ''}</div>
-          <div class="between" style="margin-top:14px">
+          <div class="between" style="margin-top:16px">
             <div class="stepper" role="group" aria-label="Dollars of gold">
               <button aria-label="One dollar less" disabled=${units <= 1} onClick=${() => setUnits(Math.max(1, units - 1))}><${Icon} n="minus" c="sm"/></button>
               <output aria-live="polite">$${units}</output>
               <button aria-label="One dollar more" disabled=${units >= max} onClick=${() => setUnits(Math.min(max, units + 1))}><${Icon} n="plus" c="sm"/></button>
             </div>
-            <div style="text-align:right"><b>${q.unitPkr ? fmt(total) : 'Rs —'}</b><div class="small muted">${fmtG((q.gramsPerUnit || 0) * units)}</div></div>
+            <div style="text-align:right"><b class="fig">${q.unitPkr ? fmt(total) : 'Rs —'}</b><div class="small muted">${fmtG((q.gramsPerUnit || 0) * units)}</div></div>
           </div>
           <div class="chips" style="margin-top:12px">${[1, 5, 10, 25, 50].filter(n => n <= max).map(n => html`<button class=${'chipb' + (units === n ? ' on' : '')} onClick=${() => setUnits(n)}>$${n}</button>`)}</div>
           ${over && !S.guest && html`<div class="hint err">You can buy up to ${fmt(left)} more today.</div>`}
@@ -1101,7 +1085,7 @@ function MicroScreen({ S, A }) {
         ${m.txns.length === 0 ? html`<${Empty} icon="gem" title="No transactions yet" body="Every $1 you buy and every sale appears here with its transaction ID." />`
           : html`<${Keep} deps=${[m.txns, minuteOf(S.now)]} render=${() => html`<div class="group">${m.txns.slice(0, 100).map(t => html`<button class="row" onClick=${() => ACT.push({ name: 'micro-txn', ref: t.ref })}>
             <span class=${'ri' + (t.side === 'buy' ? ' gold' : '')}><${Icon} n=${t.side === 'buy' ? 'plus' : 'minus'} c="sm"/></span>
-            <div class="rt"><b class="mono" style="font-size:13px">${t.ref}</b><span>${t.side === 'buy' ? 'Bought' : 'Sold'} ${fmtG(t.grams)} · ${fmt(t.amount)} · ${rel(t.ts, S.now)}</span></div>
+            <div class="rt"><b class="mono">${t.ref}</b><span>${t.side === 'buy' ? 'Bought' : 'Sold'} ${fmtG(t.grams)} · ${fmt(t.amount)} · ${rel(t.ts, S.now)}</span></div>
             <span class=${'tag ' + (MICRO_STATUS[t.status] || ['', ''])[0]}>${(MICRO_STATUS[t.status] || ['', t.status])[1]}</span></button>`)}</div>`} />`}
         ${m.txns.length > 100 && html`<p class="foot">Showing your latest 100 transactions. The full list is in your statement from PGBX.</p>`}
       </section>
@@ -1133,12 +1117,12 @@ function MicroSell({ S, A }) {
       <div class="chips" style="margin-top:8px">${[[0.25, '¼'], [0.5, '½'], [1, 'All']].map(([f, l]) => html`<button class="chipb" onClick=${() => setG(String(Math.floor(m.grams * f * 1e6) / 1e6))}>${l}</button>`)}</div>
       ${tooMuch && html`<div class="hint err">That’s more than you have.</div>`}
       ${tooSmall && html`<div class="hint err">The smallest sale is ${q.minSellGrams || 0.001} g.</div>`}
-      <div class="card" style="margin-top:16px"><div class="between"><span class="muted">You receive${RATE_CHAT ? ' (indicative)' : ''}</span><b style="font-size:20px;white-space:nowrap">${fmt(amount)}</b></div>
+      <div class="card" style="margin-top:16px"><div class="between"><span class="muted">You receive${RATE_CHAT ? ' (indicative)' : ''}</span><b class="fig" style="white-space:nowrap">${fmt(amount)}</b></div>
         <div class="small muted" style="margin-top:4px">At ${q.sellGram ? fmt(q.sellGram) : '—'} per gram, today’s PGBX sell price</div></div>
       <label class="field"><span class="lbl">Pay to (your bank IBAN)</span>
         <input class=${'inp mono' + (iban && !ibanOk ? ' bad' : '')} autocapitalize="characters" autocorrect="off" autocomplete="off" spellcheck=${false} placeholder="PK36 SCBL 0000 0011 2345 6702" value=${iban} onInput=${e => setIban(e.target.value.slice(0, 34))} /></label>
       ${iban && !ibanOk && html`<div class="hint err">${/^PK\d{2}[A-Z]{4}[0-9A-Z]{16}$/.test(cleanIban) ? 'That IBAN isn’t valid. Check it against your bank details.' : 'An IBAN is 24 characters and starts with PK.'}</div>`}
-      <p class="foot" style="padding:0">The account must be in your name. PGBX sends the payment by bank transfer, usually the same working day.</p>
+      <p class="foot">The account must be in your name. PGBX sends the payment by bank transfer, usually the same working day.</p>
     </div><${RateNotice} S=${S} A=${A} /></div>
     <div class="actionbar"><button class="btn btn-primary" disabled=${!ok} onClick=${go}>${S.paying ? 'Selling…' : RATE_CHAT ? 'Get final rate via chat' : amount ? `Sell for ${fmt(amount)}` : 'Sell'}</button></div>
   </div>`;
@@ -1170,15 +1154,15 @@ function chatSummary(kind, d, svc) {
 // The notice on every buying and selling screen. action: { label, fn } opens the chat for what's on the screen.
 function RateNotice({ S, A, action, confirmed }) {
   if (!RATE_CHAT) return null;
-  if (confirmed) return html`<div class="rate-note ok" role="note"><span class="ri"><${Icon} n="check" c="sm"/></span>
-    <div class="grow"><b>Final rate confirmed by PGBX support</b><span>App prices are indicative; this uses the rate agreed in your chat ${confirmed}.</span></div></div>`;
+  if (confirmed) return html`<div class="rate-note ok" role="note"><${Icon} n="check" c="sm"/><b>Final rate confirmed by PGBX support</b>
+    <p>App prices are indicative; this uses the rate agreed in your chat ${confirmed}.</p></div>`;
   const open = (S.chats || []).filter(c => c.status === 'open' || c.status === 'confirmed').length;
-  return html`<div class="rate-note" role="note"><span class="ri"><${Icon} n="chat" c="sm"/></span>
-    <div class="grow"><b>Prices are indicative</b><span>${RATE_TEXT}</span>
-      <div class="rate-note-btns">
+  return html`<div class="rate-note" role="note"><${Icon} n="chat" c="sm"/><b>Prices are indicative</b>
+    <p>${RATE_TEXT}</p>
+    ${(action || (!S.guest && open > 0)) && html`<div class="rate-note-btns">
         ${action && html`<button class="btn btn-primary btn-sm" onClick=${action.fn} disabled=${action.disabled}><${Icon} n="chat" c="sm"/> ${action.label || 'Get final rate via chat'}</button>`}
         ${!S.guest && open > 0 && html`<button class="btn btn-secondary btn-sm" onClick=${() => A.push({ name: 'chats' })}>Your rate chats (${open})</button>`}
-      </div></div></div>`;
+      </div>`}</div>`;
 }
 // Photos are made smaller before sending (long side 1600 px, JPEG; iPhone HEIC photos are converted); PDFs go as they are.
 // The server accepts up to FILE_MAX_BYTES of JPEG, PNG, WebP or PDF.
@@ -1349,7 +1333,7 @@ function ChatScreen({ S, A, id }) {
     <div class="scroll" ref=${scroller} onScroll=${e => { const el = e.currentTarget; stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80; }}>
       <div class="card chat-req">
         <div class="between"><span class="small muted">${CHAT_KIND[c.kind]} · <span class="mono">${c.ref}</span></span><span class=${'tag ' + tone}>${label}</span></div>
-        <b style="display:block;margin-top:6px">${c.summary}</b>
+        <b>${c.summary}</b>
         ${c.indicative ? html`<div class="small muted" style="margin-top:2px">App price when you asked: ${fmt(c.indicative)} (indicative)</div>` : ''}
       </div>
       <div class="chat-msgs" aria-live="polite">
@@ -1388,10 +1372,10 @@ function ConfirmedRate({ S, A, chat, conf }) {
   const go = () => A.useRate(chat, conf, cleanIban);
   return html`<div class="conf-card" role="region" aria-label="Confirmed rate">
     <div class="between"><span class="small"><b>Final rate confirmed</b>${conf.note ? ' · ' + conf.note : ''}</span><span class="tag success" role="timer">${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')} left</span></div>
-    <div class="conf-total">${fmt(conf.total)}</div>
+    <div class="fig l">${fmt(conf.total)}</div>
     ${needsIban && html`<label class="field" style="margin-top:8px"><span class="lbl">Pay to (your bank IBAN)</span>
       <input class=${'inp mono' + (iban && !ibanValid(cleanIban) ? ' bad' : '')} autocapitalize="characters" autocorrect="off" autocomplete="off" spellcheck=${false} placeholder="PK36 SCBL 0000 0011 2345 6702" value=${iban} onInput=${e => setIban(e.target.value.slice(0, 34))} /></label>`}
-    <button class="btn btn-primary" style="margin-top:10px" disabled=${S.paying || S.offline || (needsIban && !ibanValid(cleanIban))} onClick=${go}>${S.paying ? html`<span class="spin"></span> Working` : label}</button>
+    <button class="btn btn-primary" style="margin-top:12px" disabled=${S.paying || S.offline || (needsIban && !ibanValid(cleanIban))} onClick=${go}>${S.paying ? html`<span class="spin"></span> Working` : label}</button>
   </div>`;
 }
 function ChatsScreen({ S, A }) {
@@ -1451,10 +1435,10 @@ function MicroTxn({ S, A, ref_ }) {
   return html`<div class="page">
     <${TopBar} title=${t.side === 'buy' ? 'Gold bought' : 'Gold sold'} onBack=${A.back} />
     <div class="scroll"><div class="pad">
-      <div class="card" style="text-align:center;padding:20px 16px">
+      <div class="card mid">
         <span class=${'tag ' + tone}>${label}</span>
         <div class="small muted" style="margin-top:12px">Transaction ID</div>
-        <div class="mono" style="font-size:18px;font-weight:600;margin-top:4px;overflow-wrap:anywhere">${t.ref}</div>
+        <div class="mono" style="font-size:17px;font-weight:600;margin-top:2px;overflow-wrap:anywhere">${t.ref}</div>
         <button class="btn btn-tertiary btn-sm" style="margin-top:8px" onClick=${copy}><${Icon} n="share" c="sm"/> Copy ID</button>
       </div>
       <div class="card" style="margin-top:12px">
@@ -1465,10 +1449,10 @@ function MicroTxn({ S, A, ref_ }) {
         ${t.orderRef && html`<div class="kv"><span>Payment</span><b class="mono" style="font-size:12px">${t.orderRef}</b></div>`}
         ${t.payoutTo && html`<div class="kv"><span>Paid to</span><b>${t.payoutTo}</b></div>`}
       </div>
-      <section class="sec" style="padding:0"><div class="sec-h" style="padding:0"><h3>Tola lot</h3></div>
+      <section class="sec"><div class="sec-h" style="padding-inline:0"><h3>Tola lot</h3></div>
         ${t.lots && t.lots.length ? html`<div class="group">${t.lots.map(l => html`<div class="row"><span class="ri gold"><${Icon} n="box" c="sm"/></span>
-            <div class="rt"><b class="mono" style="font-size:13px">${l.ref}</b><span>${fmtG(l.grams)} of this transaction · ${l.status === 'filling' ? 'lot still filling' : l.status === 'full' ? 'lot complete: 1 tola' : 'tola bar ' + (t.side === 'buy' ? 'bought' : 'sold')}</span></div></div>`)}</div>
-          <p class="foot" style="padding:0">${t.side === 'buy' ? 'PGBX clubs paid $1 transactions from all customers into 1-tola lots and buys a tola bar for each full lot.' : 'Sales are clubbed into 1-tola lots the same way.'}${t.lots.length > 1 ? ' This one crossed the end of a lot, so it is split between two.' : ''}</p>`
+            <div class="rt"><b class="mono">${l.ref}</b><span>${fmtG(l.grams)} of this transaction · ${l.status === 'filling' ? 'lot still filling' : l.status === 'full' ? 'lot complete: 1 tola' : 'tola bar ' + (t.side === 'buy' ? 'bought' : 'sold')}</span></div></div>`)}</div>
+          <p class="foot">${t.side === 'buy' ? 'PGBX clubs paid $1 transactions from all customers into 1-tola lots and buys a tola bar for each full lot.' : 'Sales are clubbed into 1-tola lots the same way.'}${t.lots.length > 1 ? ' This one crossed the end of a lot, so it is split between two.' : ''}</p>`
           : html`<p class="small muted">${t.status === 'pending_payment' ? 'Added to a lot once your payment is confirmed.' : 'Not part of a lot (not paid).'}</p>`}
       </section>
     </div></div>
@@ -1493,8 +1477,7 @@ function ProductScreen({ S, A, pid }) {
     <${TopBar} title=${pname(p)} onBack=${A.back} right=${html`<${CartButton} S=${S} A=${A} />`} />
     <div class="scroll">
       <div class=${'p-hero' + (p.metal === 'silver' ? ' silver' : '')}>
-        <span class="shadow" aria-hidden="true"></span>
-        <span class="bar"><span class="shine" style="border-radius:12px"><${Ingot} metal=${p.metal} w=${168} label=${p.short} /></span></span>
+        <${Ingot} metal=${p.metal} w=${168} label=${p.short} />
       </div>
       <div class="specs">
         <div><span>Metal</span><b>${metalName(p.metal)}</b></div>
@@ -1502,8 +1485,8 @@ function ProductScreen({ S, A, pid }) {
         <div><span>Purity</span><b>999.0</b></div>
       </div>
       ${S.stale && html`<${StaleBanner} S=${S}/>`}
-      <div class="card" style="margin-top:12px">
-        <div class="between"><span class="muted">Price per bar</span><b style="font-size:17px">${unit ? html`<${Odo} value=${unit} flash=${S.lock.expiresAt} />` : '—'}</b></div>
+      <div class="card">
+        <div class="between"><span class="muted">Price per bar</span><b class="fig">${unit ? html`<${Odo} value=${unit} flash=${S.lock.expiresAt} />` : '—'}</b></div>
         ${!RATE_CHAT && html`<div style="margin-top:12px"><${LockLine} S=${S} /></div>`}
         <div class="between" style="margin-top:16px;padding-top:16px;border-top:1px solid var(--border)">
           <div><b style="display:block">Quantity</b><span class="small muted">Up to ${MAX_UNITS} per order</span></div>
@@ -1620,12 +1603,12 @@ function Processing({ fail, kind }) {
   // Production: no made-up progress. The next screen shows what the server says happened.
   if (LIVE) return html`<div class="center-screen" role="status" aria-live="polite">
     <div class="spinner" aria-hidden="true"></div>
-    <h2 style="margin-top:24px;font-size:22px">Processing your payment</h2>
+    <h2>Processing your payment</h2>
     <p class="small muted" style="margin-top:4px">Please keep the app open.</p>
   </div>`;
   return html`<div class="center-screen" role="status" aria-live="polite">
     <div class="spinner" aria-hidden="true"></div>
-    <h2 style="margin-top:24px;font-size:22px">${fail ? 'Processing your order' : 'Confirming your payment'}</h2>
+    <h2>${fail ? 'Processing your order' : 'Confirming your payment'}</h2>
     <p class="small muted" style="margin-top:4px">Please keep the app open.</p>
     <div class="proc-steps">
       ${steps.slice(0, n + 1).map(([k, t]) => html`<div><span style=${{ color: k === 'bad' ? 'var(--danger)' : k === 'flag' ? 'var(--warning)' : 'var(--success)', display: 'flex' }}><${Icon} n=${k === 'bad' ? 'x' : k === 'flag' ? 'flag' : 'check'} c="sm"/></span>${t}</div>`)}
@@ -1720,8 +1703,8 @@ function KycScreen({ S, A, next }) {
     <${TopBar} title=${step < 5 ? (LIVE ? `Step ${Math.min(step + 1, 2)} of 2` : `Step ${Math.min(step + 1, 5)} of 5`) : 'Identity'} onBack=${step > 0 && step < 5 ? () => setStep(step - 1) : A.back} />
     <div class="scroll">
       <div class="kprog" role="progressbar" aria-valuemin="0" aria-valuemax="6" aria-valuenow=${step}><i style=${{ transform: `scaleX(${Math.min(1, step / 6)})` }}></i></div>
-      <div class="pad step-in" key=${step} style="margin-top:24px">
-        <h2 style="font-size:24px">${titles[step]}</h2>
+      <div class="pad step-in kyc-body" key=${step}>
+        <h2>${titles[step]}</h2>
         ${step === 0 && html`<p class="muted" style="margin-top:8px">${re ? 'You changed your identity details, so PGBX needs to check them again before your next purchase.' : 'PGBX checks your identity once, before your first purchase. It takes about 2 minutes.'}</p>
           <div class="group" style="margin:20px 0 0">${[['Your CNIC details', 'Number, name, date of birth and expiry'], ...(LIVE ? [] : [['Photos of your CNIC', 'Front and back'], ['A selfie', 'Matched to your CNIC photo']])].map(([t, d], i) => html`<div class="row"><span class="kn">${i + 1}</span><div class="rt"><b>${t}</b><span>${d}</span></div></div>`)}</div>
           <p class="small muted" style="margin-top:12px">Your details are encrypted and used only to verify your identity.${LIVE ? '' : ' We’ll ask to use your camera for the photos.'}</p>
@@ -1827,9 +1810,9 @@ function WalletScreen({ S, A }) {
     <div class="brand-card on-dark" style="margin-top:16px">
       <div class="bc-label">Value at today’s sell price</div>
       <div class="bc-value"><${Odo} value=${wv.total} flash=${S.rates.tick} /></div>
-      <div class="bc-split">
-        <div><span class="bc-label">Gold</span><b>${fmtW(wv.goldG)}</b><small>${fmt(wv.gold)}</small></div>
-        <div><span class="bc-label">Silver</span><b>${(wv.silverG / TOLA).toFixed(2)} tola</b><small>${fmt(wv.silver)}</small></div>
+      <div class="bc-rows">
+        <div><span>Gold</span><span>${fmtW(wv.goldG)}</span><b>${fmt(wv.gold)}</b></div>
+        <div><span>Silver</span><span>${(wv.silverG / TOLA).toFixed(2)} tola</span><b>${fmt(wv.silver)}</b></div>
       </div>
     </div>
     <div class="qa">
@@ -1881,12 +1864,12 @@ function WalletScreen({ S, A }) {
         ${shown.map(e => { const p = P[e.pid]; const kind = e.reason === 'purchase' ? 'plus' : e.reason === 'redemption' || e.reason === 'sale' ? 'minus' : 'open';
           const title = kind === 'plus' ? 'Bought' : e.reason === 'sale' ? 'Sold to PGBX' : e.reason === 'adjustment' ? 'Adjustment' : kind === 'minus' ? 'Collected' : 'Opening balance';
           return html`<div class="row" style="align-items:flex-start">
-            <span class=${'ri' + (kind === 'minus' ? ' gold' : '')}><${Icon} n=${kind === 'minus' ? 'store' : kind === 'plus' ? 'buy' : 'box'} c="sm"/></span>
+            <span class="ri"><${Icon} n=${kind === 'minus' ? 'store' : kind === 'plus' ? 'buy' : 'box'} c="sm"/></span>
             <div class="rt"><b>${title} ${Math.abs(e.delta)} × ${pname(p)}</b>
               <span>${rel(e.ts, S.now)}${e.dealer ? ' · ' + e.dealer : ''}${e.price ? ' · ' + fmt(e.price) + ' each' : ''}</span>
               <span class="mono" style="font-size:12px">${e.ref}${e.reason === 'opening' ? ' · sample' : ''}</span>
               ${e.serials && html`<span>Serial ${e.serials.join(', ')}</span>`}</div>
-            <b class=${e.delta > 0 ? 'up' : ''} style="font-size:15px;white-space:nowrap">${e.delta > 0 ? '+' : '−'}${Math.abs(e.delta)}</b>
+            <b class=${e.delta > 0 ? 'up' : ''} style="white-space:nowrap">${e.delta > 0 ? '+' : '−'}${Math.abs(e.delta)}</b>
           </div>`; })}
       </div>`} />${moreRows}
     </section>
@@ -1927,7 +1910,7 @@ function statementHtml(S, d, from, to) {
   const esc = x => String(x).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   const rows = d.entries.map(e => `<tr><td>${esc(dt(e.ts))}</td><td>${esc(entryType(e))}</td><td>${esc(pname(P[e.pid]))}</td><td style="text-align:right">${e.delta > 0 ? '+' : '−'}${Math.abs(e.delta)}</td><td style="text-align:right">${e.price ? esc(fmt(e.price)) : ''}</td><td>${esc(e.ref)}</td></tr>`).join('') || '<tr><td colspan="6">No activity in this period.</td></tr>';
   return `<!doctype html><html><head><meta charset="utf-8"><title>PGBX statement ${from} to ${to}</title>
-<style>body{font:13px/1.5 -apple-system,BlinkMacSystemFont,system-ui,'Segoe UI',Roboto,Arial,sans-serif;color:#1D2B22;margin:32px}h1{font-family:ui-serif,'New York',Georgia,serif;color:#0B4A2C;margin:0}table{width:100%;border-collapse:collapse;margin-top:12px}th,td{padding:7px 8px;border-bottom:1px solid #ddd;text-align:left}th{background:#0B4A2C;color:#fff;font-size:11px;text-transform:uppercase}.m{color:#5F6D64}.box{border:1px solid #C8962B;border-radius:8px;padding:10px 12px;margin-top:12px}</style></head>
+<style>body{font:13px/1.5 -apple-system,BlinkMacSystemFont,system-ui,'Segoe UI',Roboto,Arial,sans-serif;color:#1D2B22;margin:32px}h1{font-size:22px;font-weight:600;color:#0B4A2C;margin:0}table{width:100%;border-collapse:collapse;margin-top:12px}th,td{padding:7px 8px;border-bottom:1px solid #ddd;text-align:left}th{background:#0B4A2C;color:#fff;font-size:11px}.m{color:#5F6D64}.box{border:1px solid #C8962B;border-radius:8px;padding:10px 12px;margin-top:12px}</style></head>
 <body><h1>PGBX wallet statement</h1><div class="m">Pakistan Gold Bullion Exchange${SHARIAH_APPROVED ? ' · Shariah compliant' : ''} · Office 1211, 12th Floor, Gold Tower, Saddar, Karachi</div>
 <div class="box"><b>${esc(S.profile.name)}</b> · CNIC ${esc(maskCnic(S.profile.cnic) || 'not verified')} · ${esc(S.loginEmail)}<br>Period: ${from} to ${to} · Generated ${esc(dt(Date.now()))}</div>
 <p><b>Opening holdings:</b> ${esc(holdText(d.opening))}<br><b>Closing holdings:</b> ${esc(holdText(d.closing))}</p>
@@ -1965,7 +1948,7 @@ function StatementScreen({ S, A }) {
     <${TopBar} title="Statement" onBack=${A.back} />
     <div class="scroll">
       <div class="pad">
-        <div class="chips" role="radiogroup" aria-label="Period">${[['month', 'This month'], ['d30', 'Last 30 days'], ['d90', 'Last 3 months'], ['custom', 'Custom']].map(([k, l]) => html`<button class=${'chipb' + (preset === k ? ' on' : '')} role="radio" aria-checked=${preset === k} onClick=${() => pick(k)}>${l}</button>`)}</div>
+        <div class="chips cgrid two" role="radiogroup" aria-label="Period">${[['month', 'This month'], ['d30', 'Last 30 days'], ['d90', 'Last 3 months'], ['custom', 'Custom']].map(([k, l]) => html`<button class=${'chipb' + (preset === k ? ' on' : '')} role="radio" aria-checked=${preset === k} onClick=${() => pick(k)}>${l}</button>`)}</div>
         <div class="grid2">
           <label class="field"><span class="lbl">From</span><input class=${'inp' + (bad ? ' bad' : '')} type="date" max=${today} value=${from} onInput=${e => { setPreset('custom'); setFrom(e.target.value); }} /></label>
           <label class="field"><span class="lbl">To</span><input class=${'inp' + (bad ? ' bad' : '')} type="date" max=${today} value=${to} onInput=${e => { setPreset('custom'); setTo(e.target.value); }} /></label>
@@ -2110,7 +2093,7 @@ function CodeScreen({ S, A, rid }) {
   return html`<div class="page">
     <${TopBar} title="Collection" onBack=${A.back} />
     <div class="scroll">
-      <div class="card" style="text-align:center;padding:24px 16px">
+      <div class="card mid">
         <span class=${'tag ' + STATUS_TAG[st]}>${STATUS_LABEL[st]}</span>
         <div class="small muted" style="margin-top:12px">Collection code</div>
         ${r.code ? html`<div class=${'code' + (live ? '' : ' dim')}><span class="sr">${`Code ${r.code.split('').join(' ')}`}</span>${r.code.split('').map(c => html`<span aria-hidden="true">${c}</span>`)}</div>`
@@ -2209,11 +2192,11 @@ function AccountScreen({ S, A }) {
   const R = ({ icon, label, value, go, tone }) => html`<button class="row" onClick=${go}><span class=${'ri' + (tone ? ' ' + tone : '')}><${Icon} n=${icon} c="sm"/></span><div class="rt"><b>${label}</b></div><span class="rv">${value || ''}<${Icon} n="chev" c="sm chev"/></span></button>`;
   const info = kind => () => A.push({ name: 'info', kind });
   const logout = () => A.confirm({ title: 'Log out of PGBX?', body: 'You’ll need your email and password, or your Google account, to log in again. Your holdings stay safe.', confirm: 'Log out', danger: true, onConfirm: A.logout });
-  return html`<div class="scroll">
+  return html`<div class="scroll settings">
     <${TabHead} title="Account" />
-    <button class="profile-card" onClick=${() => A.push({ name: 'profile' })}>
+    <button class="profile" onClick=${() => A.push({ name: 'profile' })}>
       <span class="avatar" aria-hidden="true">${initials || html`<${Icon} n="user"/>`}</span>
-      <div class="rt"><b style="font-size:17px">${S.profile.name || 'Your account'}</b><span style="overflow-wrap:anywhere">${S.loginEmail || DEMO_EMAIL}</span></div>
+      <div class="rt"><b>${S.profile.name || 'Your account'}</b><span>${S.loginEmail || DEMO_EMAIL}</span></div>
       <${Icon} n="chev" c="sm chev"/>
     </button>
 
@@ -2260,7 +2243,7 @@ function AccountScreen({ S, A }) {
 
     <div class="pad stack-btns" style="margin-top:32px">
       <button class="btn btn-secondary" onClick=${A.lockNow}><${Icon} n="lock" c="sm"/> Lock app</button>
-      <button class="btn btn-tertiary" style="color:var(--danger)" onClick=${logout}>Log out</button>
+      <button class="btn btn-tertiary danger" onClick=${logout}>Log out</button>
     </div>
     <p class="foot" style="text-align:center">PGBX ${APP_VERSION}</p>
   </div>`;
@@ -2336,7 +2319,7 @@ function ChangePin({ S, A }) {
     });
   };
   return html`<div class="lock">
-    <div style="position:absolute;left:8px;top:calc(var(--top) + 4px)"><button class="iconbtn on-dark" onClick=${A.back} aria-label="Cancel"><${Icon} n="x"/></button></div>
+    <div class="lock-x"><button class="iconbtn on-dark" onClick=${A.back} aria-label="Cancel"><${Icon} n="x"/></button></div>
     <${Coin} size=${56} />
     <h2 key=${step}>${steps[step]}</h2>
     <div class=${'note' + (msg ? ' warn' : '')} role="status">${msg || (step === 0 ? '' : 'Avoid easy PINs like 1234 or your birth year.')}</div>
@@ -2547,7 +2530,7 @@ function ServicesScreen({ S, A }) {
     </button>
     <section class="sec">
       <div class="sec-h"><h3>PGBX services</h3></div>
-      <div class="group">
+      <div class="group inset svcs">
         ${Svc({ icon: 'gem', title: '$1 gold', sub: (q => (q.unitPkr ? `Buy gold one dollar at a time · $1 = ${fmt(q.unitPkr)}` : 'Buy gold one dollar at a time'))(microQuote(S)), onClick: () => A.openMicro(), badge: S.micro.grams > 0 ? fmtG(S.micro.grams) : '' })}
         ${Svc({ icon: 'calc', title: 'Jewellery worth', sub: 'Buy-back estimate by karat and weight', onClick: () => A.push({ name: 'worth' }) })}
         ${Svc({ icon: 'home', title: 'Doorstep appraisal', sub: `A PGBX goldsmith tests your pieces at home · ${svc ? fmt(svc.appraisal.feePkr) : '…'}`, onClick: () => A.startAppraisal(), badge: activeA.length ? `${activeA.length} active` : '' })}
@@ -2594,7 +2577,7 @@ function WorthScreen({ S, A }) {
         <div class="between"><b>Piece ${i + 1}</b>${pieces.length > 1 && html`<button class="linkbtn sm" onClick=${() => set(pieces.filter((_, j) => j !== i))} aria-label=${`Remove piece ${i + 1}`}>Remove</button>`}</div>
         <div style="margin-top:12px"><${Seg} label="Metal" items=${[['gold', 'Gold'], ['silver', 'Silver']]} value=${p.metal} onChange=${m => upd(i, { metal: m, karat: m === 'gold' ? '22K' : '925' })} /></div>
         <div class="field"><span class="lbl">${p.metal === 'gold' ? 'Karat' : 'Silver standard'}</span>
-          <div class="chips" role="radiogroup" aria-label="Karat">${karats.map(k => html`<button class=${'chipb' + (p.karat === k ? ' on' : '')} role="radio" aria-checked=${p.karat === k} onClick=${() => upd(i, { karat: k })}>${p.metal === 'gold' ? k : KARAT_NAME[k] || k}</button>`)}</div>
+          <div class="chips cgrid" role="radiogroup" aria-label="Karat">${karats.map(k => html`<button class=${'chipb' + (p.karat === k ? ' on' : '')} role="radio" aria-checked=${p.karat === k} onClick=${() => upd(i, { karat: k })}>${p.metal === 'gold' ? k : KARAT_NAME[k] || k}</button>`)}</div>
           <div class="hint">${p.metal === 'gold' ? `${svc.purity.gold[p.karat] ? `${p.karat} is ${(svc.purity.gold[p.karat] * 100).toFixed(1)}% gold.` : 'Choose the karat.'} Most jewellery in Pakistan is 21K or 22K; the stamp is usually inside the band or clasp.` : 'Silver jewellery is usually 925 (sterling).'}</div></div>
         <div class="field"><span class="lbl">Weight</span>
           <${Seg} label="Weight unit" items=${[['g', 'Grams'], ['tola', 'Tola'], ['tmr', 'T · M · R']]} value=${p.unit} onChange=${u => upd(i, { unit: u })} />
@@ -2662,7 +2645,7 @@ function AppraisalBook({ S, A }) {
       <section class="sec"><div class="sec-h"><h3>When</h3></div>
         <div class="card">
           <div class="chips hchips" role="radiogroup" aria-label="Day">${days.map(x => html`<button class=${'chipb' + (d.date === x ? ' on' : '')} role="radio" aria-checked=${d.date === x} onClick=${() => up({ date: x })}>${dayName(x)}</button>`)}</div>${E('date')}
-          <div class="chips" style="margin-top:12px" role="radiogroup" aria-label="Time">${svc.appraisal.slots.map(x => html`<button class=${'chipb' + (d.slot === x ? ' on' : '')} role="radio" aria-checked=${d.slot === x} onClick=${() => up({ slot: x })}>${slotName(x)}</button>`)}</div>${E('slot')}
+          <div class="chips cgrid" style="margin-top:12px" role="radiogroup" aria-label="Time">${svc.appraisal.slots.map(x => html`<button class=${'chipb' + (d.slot === x ? ' on' : '')} role="radio" aria-checked=${d.slot === x} onClick=${() => up({ slot: x })}>${slotName(x)}</button>`)}</div>${E('slot')}
         </div></section>
       <section class="sec"><div class="sec-h"><h3>Where</h3></div>
         <div class="card">
@@ -2698,7 +2681,7 @@ function AppraisalDetail({ S, A, id }) {
   return html`<div class="page">
     <${TopBar} title="Doorstep appraisal" onBack=${A.back} />
     <div class="scroll">
-      <div class="card" style="text-align:center;padding:24px 16px">
+      <div class="card mid">
         <span class=${'tag ' + APPR_TAG[a.status]}>${APPR_LABEL[a.status]}</span>
         ${live && html`<div class="small muted" style="margin-top:12px">Visit code</div>
           <div class="code" aria-label=${`Visit code ${a.visitCode.split('').join(' ')}`}>${a.visitCode.split('').map(c => html`<span aria-hidden="true">${c}</span>`)}</div>
@@ -2762,11 +2745,11 @@ function GiftNew({ S, A }) {
       <div class="pad"><p class="muted" style="text-align:center">Made to order in 999.0 ${d.metal}, packed in a gift box and delivered by insured courier, like sending flowers, but it keeps its value.</p></div>
       <section class="sec"><div class="sec-h"><h3>Choose the piece</h3></div><div class="card">
         <${Seg} label="Metal" items=${[['gold', 'Gold'], ['silver', 'Silver']]} value=${d.metal} onChange=${pickMetal} />
-        <div class="chips" style="margin-top:12px" role="radiogroup" aria-label="Weight">${items.map(i => html`<button class=${'chipb' + (it.id === i.id ? ' on' : '')} role="radio" aria-checked=${it.id === i.id} onClick=${() => pickItem(i)}>${i.label}<span class="chip-sub">${fmt(giftItemPrice(i, S.rates))}</span></button>`)}</div>
+        <div class="chips cgrid" style="margin-top:12px" role="radiogroup" aria-label="Weight">${items.map(i => html`<button class=${'chipb' + (it.id === i.id ? ' on' : '')} role="radio" aria-checked=${it.id === i.id} onClick=${() => pickItem(i)}>${i.label}<span class="chip-sub">${fmt(giftItemPrice(i, S.rates))}</span></button>`)}</div>
         <div style="margin-top:12px"><${Seg} label="Shape" items=${[['coin', 'Coin'], ['bar', 'Bar']]} value=${d.shape} onChange=${v => (it.shapes.includes(v) ? up({ shape: v }) : A.toast(`${it.label} is made as a ${it.shapes[0]} only.`))} /></div>
       </div></section>
       <section class="sec"><div class="sec-h"><h3>Design</h3></div><div class="card">
-        <div class="chips" role="radiogroup" aria-label="Design">${DESIGNS.map(([k, l]) => html`<button class=${'chipb' + (d.design === k ? ' on' : '')} role="radio" aria-checked=${d.design === k} onClick=${() => up({ design: k })}>${l}</button>`)}</div>
+        <div class="chips cgrid" role="radiogroup" aria-label="Design">${DESIGNS.map(([k, l]) => html`<button class=${'chipb' + (d.design === k ? ' on' : '')} role="radio" aria-checked=${d.design === k} onClick=${() => up({ design: k })}>${l}</button>`)}</div>
         <label class="field"><span class="lbl">Engraving (optional)</span><input class="inp" maxlength="24" placeholder="e.g. Ayesha · 12.10.2026" value=${d.engraving} onInput=${e => up({ engraving: e.target.value.slice(0, 24) })} />
           <div class="hint">${24 - d.engraving.length} characters left · adds ${fmt(svc.gift.making.engraving)}. Check the spelling; it can’t be changed once the piece is made.</div></label>
         <label class="field"><span class="lbl">Gift card message (optional)</span><textarea class="inp" rows="3" maxlength="200" placeholder="Write a few words for them" value=${d.message} onInput=${e => up({ message: e.target.value.slice(0, 200) })}></textarea></label>
@@ -2814,9 +2797,9 @@ function GiftDetail({ S, A, id }) {
     <${TopBar} title="Gift order" onBack=${A.back} />
     <div class="scroll">
       <div class="gift-stage"><${GiftPreview} d=${{ item: g.item, shape: g.shape, design: g.design, engraving: g.engraving || '' }} svc=${svc} size=${132} /></div>
-      <div class="card" style="text-align:center;padding:20px 16px">
+      <div class="card mid">
         <span class=${'tag ' + GIFT_TAG[g.status]}>${GIFT_LABEL[g.status]}</span>
-        <div style="font:600 20px/1.25 var(--serif);margin-top:10px">${giftTitle(g, svc)} for ${g.recipient.name}</div>
+        <div class="fig" style="margin-top:8px">${giftTitle(g, svc)} for ${g.recipient.name}</div>
         ${g.status !== 'cancelled' && html`<div class="steps">${order.map((k, i) => html`<div class=${'step' + (i < idx || g.status === 'delivered' ? ' done' : i === idx ? ' cur' : '')}><div class="sd">${i < idx || g.status === 'delivered' ? html`<${Icon} n="check"/>` : i + 1}</div>${labels[k]}</div>`)}</div>`}
         ${g.status === 'cancelled' && html`<p class="small muted" style="margin-top:12px">${g.refundDue ? 'Cancelled. Your payment will be refunded.' : 'Cancelled.'}</p>`}
         ${g.tracking && html`<p class="small" style="margin-top:12px">Courier tracking <b class="mono">${g.tracking}</b></p>`}
